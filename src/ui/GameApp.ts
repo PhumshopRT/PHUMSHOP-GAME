@@ -6,7 +6,7 @@ import { IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
 import { META_TREE } from '../data/metaTree';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
-import { resolveSlotIconUrls } from '../game/AssetLoader';
+import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
 import { BattleScene } from '../game/BattleScene';
 import { createBattleGame } from '../game/createPhaserGame';
 import {
@@ -89,7 +89,11 @@ export class GameApp {
   }
 
   public async start(): Promise<void> {
-    this.slotIcons = await resolveSlotIconUrls(this.catalog);
+    const [icons] = await Promise.all([
+      resolveSlotIconUrls(this.catalog),
+      resolveAvailableStageMaps()
+    ]);
+    this.slotIcons = icons;
     this.run = createNewRun('open_forest', 'normal', this.meta, this.catalog);
     this.activeModal = 'hub';
     this.render();

@@ -1,6 +1,5 @@
 import Phaser from 'phaser';
-import { STAGES } from '../data/stages';
-import { ClassId, RosterCatalog } from '../types/game';
+import { ClassId, RosterCatalog, StageId } from '../types/game';
 import {
   generateAllyPlaceholderCanvas,
   generateEnemyPlaceholderCanvas,
@@ -81,14 +80,33 @@ export function registerPixelFxAnimations(scene: Phaser.Scene): void {
   }
 }
 
+let availableMapIds: StageId[] = [];
+
+export async function resolveAvailableStageMaps(): Promise<StageId[]> {
+  try {
+    const res = await fetch('./assets/maps/maps_manifest.json');
+    if (res.ok && res.headers.get('content-type')?.includes('json')) {
+      const json = (await res.json()) as { maps?: StageId[] };
+      if (Array.isArray(json.maps)) {
+        availableMapIds = json.maps;
+        return availableMapIds;
+      }
+    }
+  } catch {
+    // Fallback to procedural biome backgrounds cleanly
+  }
+  availableMapIds = [];
+  return availableMapIds;
+}
+
 export function preloadCodexAtlasesIfPresent(scene: Phaser.Scene, catalog: RosterCatalog): void {
   scene.load.on('loaderror', () => {
     // Missing sheets or maps gracefully fall back to procedural pixel textures
   });
-  for (const stage of STAGES) {
-    const mapKey = `map_${stage.id}`;
+  for (const stageId of availableMapIds) {
+    const mapKey = `map_${stageId}`;
     if (!scene.textures.exists(mapKey)) {
-      scene.load.image(mapKey, `./assets/maps/${stage.id}.png`);
+      scene.load.image(mapKey, `./assets/maps/${stageId}.png`);
     }
   }
   if (catalog.source !== 'codex_manifest') return;
