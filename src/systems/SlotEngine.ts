@@ -1,0 +1,386 @@
+import { CORES, CORES_BY_ID } from '../data/cores';
+import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
+import {
+  ClassId,
+  CoreDef,
+  MetaSaveV1,
+  PaylineWin,
+  RosterCatalog,
+  RunState,
+  SlotSymbol,
+  SpinOutcome,
+  UnitInstance
+} from '../types/game';
+
+export const PAYLINES: ReadonlyArray<[number, number, number]> = [
+  [0, 1, 2],
+  [3, 4, 5],
+  [6, 7, 8],
+  [0, 3, 6],
+  [1, 4, 7],
+  [2, 5, 8],
+  [0, 4, 8],
+  [2, 4, 6]
+];
+
+export const ALL_SYMBOLS: SlotSymbol[] = [
+  'warrior',
+  'archer',
+  'spearman',
+  'mage',
+  'cavalry',
+  'duelist',
+  'jester'
+];
+
+export function getSpinCost(run: RunState, nutrientDiscount = 0): number {
+  const raw = 100 + run.spinsThisWave * 50 - nutrientDiscount;
+  return Math.max(25, raw);
+}
+
+export function canSpin(run: RunState): { ok: boolean; reason?: string } {
+  if (run.phase !== 'prep') {
+    return { ok: false, reason: 'WAIT FOR PREP PHASE' };
+  }
+  if (run.units.length > run.commandLimit) {
+    return { ok: false, reason: 'UNIT CAP EXCEEDED: ABSORB UNITS' };
+  }
+  if (run.pendingCoreDraft || run.pendingPromotion || run.pendingImprint || run.pendingAwakening) {
+    return { ok: false, reason: 'RESOLVE PENDING CHOICE' };
+  }
+  const cost = getSpinCost(run);
+  if (run.gold < cost) {
+    return { ok: false, reason: `NEED ${cost} GOLD` };
+  }
+  return { ok: true };
+}
+
+export function rollSymbol(
+  run: RunState,
+  meta: MetaSaveV1,
+  rng: () => number = Math.random
+): SlotSymbol {
+  const prismBonus = (meta.upgrades['prism_blessing'] ?? 0) * 2;
+  const magnetBonus = run.cores.includes('prism_magnet') ? 8 : 0;
+
+  const weights: Record<SlotSymbol, number> = {
+    warrior: 22,
+    archer: 22,
+    spearman: 20,
+    mage: 16,
+    cavalry: 12,
+    duelist: 10,
+    jester: 4 + prismBonus + magnetBonus
+  };
+
+  if (run.bannedSymbol && run.bannedSymbol !== 'jester') {
+    weights[run.bannedSymbol] = 0;
+  }
+
+  let total = 0;
+  for (const sym of ALL_SYMBOLS) {
+    total += weights[sym];
+  }
+
+  let r = rng() * total;
+  for (const sym of ALL_SYMBOLS) {
+    r -= weights[sym];
+    if (r <= 0) return sym;
+  }
+  return 'warrior';
+}
+
+export function rollGrid(
+  run: RunState,
+  meta: MetaSaveV1,
+  rng: () => number = Math.random
+): SlotSymbol[] {
+  const grid: SlotSymbol[] = [];
+  for (let i = 0; i < 9; i++) {
+    grid.push(rollSymbol(run, meta, rng));
+  }
+  return grid;
+}
+
+export function evaluatePaylines(grid: SlotSymbol[]): PaylineWin[] {
+  const wins: PaylineWin[] = [];
+  for (let idx = 0; idx < PAYLINES.length; idx++) {
+    const cells = PAYLINES[idx];
+    const lineSymbols = [grid[cells[0]], grid[cells[1]], grid[cells[2]]];
+    const nonJokers = lineSymbols.filter((s) => s !== 'jester');
+
+    if (nonJokers.length === 0) {
+      wins.push({
+        lineIndex: idx,
+        cells,
+        symbol: 'jester',
+        isTripleJoker: true
+      });
+      continue;
+    }
+
+    const target = nonJokers[0];
+    if (nonJokers.every((s) => s === target)) {
+      wins.push({
+        lineIndex: idx,
+        cells,
+        symbol: target,
+        isTripleJoker: false
+      });
+    }
+  }
+  return wins;
+}
+
+export function checkFullJackpot(grid: SlotSymbol[]): SlotSymbol | null {
+  if (grid.length !== 9) return null;
+  const nonJokers = grid.filter((s) => s !== 'jester');
+  if (nonJokers.length === 0) return 'jester';
+  const target = nonJokers[0];
+  return nonJokers.every((s) => s === target) ? target : null;
+}
+
+let uidCounter = 1;
+export function nextUnitUid(): string {
+  uidCounter += 1;
+  return `u_${Date.now().toString(36)}_${uidCounter}`;
+}
+
+export function createUnitInstance(
+  defId: string,
+  catalog: RosterCatalog,
+  slotIndex: number,
+  imprintPool: string[] = [],
+  rng: () => number = Math.random
+): UnitInstance {
+  const def = catalog.alliesById[defId] ?? catalog.allies[0];
+  const col = slotIndex % 4;
+  const row = Math.floor(slotIndex / 4) % 3;
+  const isFrontline =
+    def.role === 'tank' || def.role === 'charger' || def.role === 'reach' || def.role === 'assassin';
+  const baseX = isFrontline ? 175 + col * 24 : 58 + col * 24;
+  const baseY = 122 + row * 48 + Math.round((rng() - 0.5) * 10);
+  const clampedX = Math.max(38, Math.min(278, baseX));
+  const clampedY = Math.max(96, Math.min(252, baseY));
+
+  const imprints: string[] = [];
+  if (def.tier >= 2 && imprintPool.length > 0 && rng() < 0.45) {
+    imprints.push(imprintPool[Math.floor(rng() * imprintPool.length)]);
+  }
+
+  return {
+    uid: nextUnitUid(),
+    defId: def.id,
+    x: clampedX,
+    y: clampedY,
+    homeX: clampedX,
+    homeY: clampedY,
+    absorbLv: 1,
+    promoXp: 0,
+    promoGoal: def.tier === 1 ? 3 : def.tier === 2 ? 5 : def.tier === 3 ? 8 : 12,
+    locked: false,
+    imprints,
+    awakenings: [],
+    awakenedThresholds: [],
+    hp: def.base_stats.hp,
+    maxHp: def.base_stats.hp,
+    shield: 0,
+    attackCooldown: 0,
+    hitFlashTimer: 0,
+    animState: 'idle',
+    animTimer: 0,
+    killCount: 0
+  };
+}
+
+export function pickCoreChoices(run: RunState, rng: () => number = Math.random): CoreDef[] {
+  const unowned = CORES.filter((c) => !run.cores.includes(c.id));
+  const pool = unowned.length >= 3 ? unowned : CORES;
+  const shuffled = [...pool].sort(() => rng() - 0.5);
+  return shuffled.slice(0, 3);
+}
+
+export function applyCoreImmediateEffects(run: RunState, coreId: string): void {
+  if (!run.cores.includes(coreId)) {
+    run.cores.push(coreId);
+  }
+  const core = CORES_BY_ID[coreId];
+  if (!core) return;
+  if (coreId === 'coin_sack') run.gold += 45;
+  if (coreId === 'essence_vein') run.essence += 6;
+  if (coreId === 'golden_crest') run.nudgesLeft += 2;
+  if (coreId === 'echo_reel') run.commandLimit += 1;
+}
+
+export function executeSpin(
+  run: RunState,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog,
+  imprintIds: string[],
+  rng: () => number = Math.random
+): SpinOutcome | null {
+  const check = canSpin(run);
+  if (!check.ok) return null;
+
+  const cost = getSpinCost(run);
+  run.gold -= cost;
+  run.spinsThisWave += 1;
+  run.totalSpins += 1;
+  run.spinsTowardCore += 1;
+
+  if (run.cores.includes('echo_reel') && run.totalSpins % 2 === 0) {
+    run.nudgesLeft += 1;
+  }
+
+  let grid = rollGrid(run, meta, rng);
+  let wins = evaluatePaylines(grid);
+  let autoRerolledByBell = false;
+
+  if (wins.length === 0 && run.cores.includes('twisted_bell') && !run.usedTwistedBellThisWave) {
+    run.usedTwistedBellThisWave = true;
+    autoRerolledByBell = true;
+    grid = rollGrid(run, meta, rng);
+    wins = evaluatePaylines(grid);
+  }
+
+  const jackpotSymbol = checkFullJackpot(grid);
+  const isJackpot = jackpotSymbol !== null;
+
+  const spawnedDefs: string[] = [];
+  let bonusGold = 0;
+  let bonusEssence = 0;
+
+  if (isJackpot && jackpotSymbol) {
+    const prismDef = pickUnitByClassAndTier(jackpotSymbol, 5, catalog, rng);
+    spawnedDefs.push(prismDef.id);
+    for (let i = 0; i < 3; i++) {
+      const bonus = pickStarterDef(jackpotSymbol, catalog);
+      spawnedDefs.push(bonus.id);
+    }
+    bonusGold += 120;
+    bonusEssence += 6;
+  } else {
+    for (const win of wins) {
+      if (win.isTripleJoker) {
+        const jesterTier: 1 | 2 | 3 = rng() < 0.25 ? 3 : 2;
+        const jDef = pickUnitByClassAndTier('jester', jesterTier, catalog, rng);
+        spawnedDefs.push(jDef.id);
+      } else {
+        const rollTier: 1 | 2 = rng() < 0.14 ? 2 : 1;
+        const uDef = pickUnitByClassAndTier(win.symbol, rollTier, catalog, rng);
+        spawnedDefs.push(uDef.id);
+      }
+    }
+    if (wins.length >= 2 && run.cores.includes('double_ledger')) {
+      bonusGold += 40;
+    }
+    if (
+      wins.length > 0 &&
+      run.cores.includes('lucky_horseshoe') &&
+      run.spinsThisWave % 3 === 0
+    ) {
+      const extraCls: ClassId = wins[0].symbol;
+      spawnedDefs.push(pickStarterDef(extraCls, catalog).id);
+    }
+  }
+
+  for (const defId of spawnedDefs) {
+    const unit = createUnitInstance(defId, catalog, run.units.length, imprintIds, rng);
+    run.units.push(unit);
+    run.selectedUnitUid = unit.uid;
+  }
+
+  run.gold += bonusGold;
+  run.essence += bonusEssence;
+  run.slotGrid = grid;
+  run.lastWins = wins;
+  run.lastSpinWasJackpot = isJackpot;
+  run.lastSpinAutoRerolled = autoRerolledByBell;
+
+  let triggeredCoreDraft = false;
+  if (run.spinsTowardCore >= run.coreInterval) {
+    run.spinsTowardCore = 0;
+    run.pendingCoreDraft = pickCoreChoices(run, rng);
+    triggeredCoreDraft = true;
+  }
+
+  return {
+    grid,
+    wins,
+    isJackpot,
+    jackpotSymbol,
+    autoRerolledByBell,
+    spawnedUnitDefs: spawnedDefs,
+    bonusGold,
+    bonusEssence,
+    triggeredCoreDraft
+  };
+}
+
+export function nudgeColumn(
+  run: RunState,
+  colIndex: 0 | 1 | 2,
+  direction: -1 | 1,
+  catalog: RosterCatalog,
+  imprintIds: string[],
+  rng: () => number = Math.random
+): { newWins: PaylineWin[]; isJackpot: boolean; spawnedUnitDefs: string[] } | null {
+  if (run.phase !== 'prep') return null;
+  if (run.nudgesLeft <= 0) return null;
+  if (run.units.length > run.commandLimit) return null;
+
+  const prevLineSet = new Set(run.lastWins.map((w) => w.lineIndex));
+  const wasJackpot = run.lastSpinWasJackpot;
+
+  const nextGrid = [...run.slotGrid];
+  const i0 = colIndex;
+  const i1 = colIndex + 3;
+  const i2 = colIndex + 6;
+  if (direction === -1) {
+    const tmp = nextGrid[i0];
+    nextGrid[i0] = nextGrid[i1];
+    nextGrid[i1] = nextGrid[i2];
+    nextGrid[i2] = tmp;
+  } else {
+    const tmp = nextGrid[i2];
+    nextGrid[i2] = nextGrid[i1];
+    nextGrid[i1] = nextGrid[i0];
+    nextGrid[i0] = tmp;
+  }
+
+  run.nudgesLeft -= 1;
+  run.slotGrid = nextGrid;
+  const allWins = evaluatePaylines(nextGrid);
+  const newWins = allWins.filter((w) => !prevLineSet.has(w.lineIndex));
+  const jackpotSym = checkFullJackpot(nextGrid);
+  const newJackpot = jackpotSym !== null && !wasJackpot;
+
+  const spawnedDefs: string[] = [];
+  if (newJackpot && jackpotSym) {
+    const prismDef = pickUnitByClassAndTier(jackpotSym, 5, catalog, rng);
+    spawnedDefs.push(prismDef.id);
+    run.gold += 120;
+    run.essence += 6;
+    run.lastSpinWasJackpot = true;
+  } else {
+    for (const win of newWins) {
+      const def = win.isTripleJoker
+        ? pickUnitByClassAndTier('jester', 2, catalog, rng)
+        : pickStarterDef(win.symbol, catalog);
+      spawnedDefs.push(def.id);
+    }
+  }
+
+  for (const defId of spawnedDefs) {
+    const unit = createUnitInstance(defId, catalog, run.units.length, imprintIds, rng);
+    run.units.push(unit);
+    run.selectedUnitUid = unit.uid;
+  }
+
+  run.lastWins = allWins;
+  return {
+    newWins,
+    isJackpot: newJackpot,
+    spawnedUnitDefs: spawnedDefs
+  };
+}

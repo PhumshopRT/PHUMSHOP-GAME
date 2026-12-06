@@ -1,0 +1,443 @@
+import { AWAKENING_CARDS, IMPRINTS, IMPRINTS_BY_ID } from '../data/imprints';
+import {
+  AwakeningCard,
+  FactionId,
+  MetaSaveV1,
+  RosterCatalog,
+  RunState,
+  UnitInstance
+} from '../types/game';
+
+export interface ActiveSynergy {
+  faction: FactionId;
+  count: number;
+  activeTier: 0 | 1 | 2 | 3;
+}
+
+export interface ComputedUnitStats {
+  maxHp: number;
+  atk: number;
+  atkSpeed: number;
+  range: number;
+  moveSpeed: number;
+  crit: number;
+  critMult: number;
+  lifesteal: number;
+  damageReduction: number;
+  waveStartShieldPct: number;
+  hpRegenPerSec: number;
+  thornsPct: number;
+  chainTargets: number;
+  extraProjectiles: number;
+  chillSlowPct: number;
+  executeBelowPct: number;
+  splashRadius: number;
+  goldOnKill: number;
+}
+
+export function computeFactionSynergies(
+  units: UnitInstance[],
+  catalog: RosterCatalog
+): ActiveSynergy[] {
+  const seenDefIds = new Map<FactionId, Set<string>>();
+  for (const u of units) {
+    const def = catalog.alliesById[u.defId];
+    if (!def || !def.faction) continue;
+    if (!seenDefIds.has(def.faction)) {
+      seenDefIds.set(def.faction, new Set());
+    }
+    seenDefIds.get(def.faction)!.add(def.id);
+  }
+
+  const result: ActiveSynergy[] = [];
+  for (const [faction, defs] of seenDefIds.entries()) {
+    const count = defs.size;
+    let activeTier: 0 | 1 | 2 | 3 = 0;
+    if (count >= 6) activeTier = 3;
+    else if (count >= 4) activeTier = 2;
+    else if (count >= 2) activeTier = 1;
+    result.push({ faction, count, activeTier });
+  }
+  return result.sort((a, b) => b.count - a.count);
+}
+
+export function computeUnitStats(
+  unit: UnitInstance,
+  run: RunState,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog
+): ComputedUnitStats {
+  const def = catalog.alliesById[unit.defId] ?? catalog.allies[0];
+  const base = def.base_stats;
+
+  const lvMultAtk = 1 + (unit.absorbLv - 1) * 0.16;
+  const lvMultHp = 1 + (unit.absorbLv - 1) * 0.14;
+
+  let atkMult = lvMultAtk + (meta.upgrades['squad_atk'] ?? 0) * 0.08;
+  let hpMult = lvMultHp + (meta.upgrades['squad_hp'] ?? 0) * 0.1;
+  let atkSpdMult = 1.0;
+  let rangeBonus = 0;
+  let crit = base.crit;
+  let critMult = 1.75;
+  let lifesteal = 0;
+  let damageReduction = 0;
+  let waveStartShieldPct = 0;
+  let hpRegenPerSec = 0;
+  let thornsPct = 0;
+  let chainTargets = 0;
+  let extraProjectiles = 0;
+  let chillSlowPct = 0;
+  let executeBelowPct = 0;
+  let splashRadius = def.attack_type === 'magic' ? 38 : 0;
+  let goldOnKill = 0;
+
+  if (run.whetstoneActive) atkMult += 0.3;
+  if (run.cores.includes('war_drum')) atkMult += 0.22;
+  if (run.cores.includes('aegis_anvil')) {
+    hpMult += 0.25;
+    waveStartShieldPct += 0.15;
+  }
+  if (run.cores.includes('overclock_gear')) atkSpdMult += 0.25;
+  if (run.cores.includes('blood_pact')) {
+    lifesteal += 0.12;
+    crit += 0.1;
+  }
+
+  for (const impId of unit.imprints) {
+    const imp = IMPRINTS_BY_ID[impId];
+    if (!imp) continue;
+    const e = imp.effect;
+    if (e.atkPct) atkMult += e.atkPct;
+    if (e.hpPct) hpMult += e.hpPct;
+    if (e.atkSpeedPct) atkSpdMult += e.atkSpeedPct;
+    if (e.critBonus) crit += e.critBonus;
+    if (e.lifestealPct) lifesteal += e.lifestealPct;
+    if (e.chainTargets) chainTargets += e.chainTargets;
+    if (e.extraProjectiles) extraProjectiles += e.extraProjectiles;
+    if (e.thornsPct) thornsPct += e.thornsPct;
+    if (e.chillSlowPct) chillSlowPct = Math.max(chillSlowPct, e.chillSlowPct);
+    if (e.executeBelowPct) executeBelowPct = Math.max(executeBelowPct, e.executeBelowPct);
+    if (e.shieldOnWavePct) waveStartShieldPct += e.shieldOnWavePct;
+    if (e.goldOnKill) goldOnKill += e.goldOnKill;
+  }
+
+  for (const awId of unit.awakenings) {
+    const card = AWAKENING_CARDS.find((c) => c.id === awId);
+    if (!card) continue;
+    const e = card.effect;
+    if (e.atkPct) atkMult += e.atkPct;
+    if (e.hpPct) hpMult += e.hpPct;
+    if (e.atkSpeedPct) atkSpdMult += e.atkSpeedPct;
+    if (e.critBonus) crit += e.critBonus;
+    if (e.critDmgBonus) critMult += e.critDmgBonus;
+    if (e.splashRadius) splashRadius = Math.max(splashRadius, e.splashRadius);
+    if (e.waveHealPct) hpRegenPerSec += e.waveHealPct;
+  }
+
+  const synergies = computeFactionSynergies(run.units, catalog);
+  for (const syn of synergies) {
+    if (syn.activeTier === 0) continue;
+    const t = syn.activeTier;
+    switch (syn.faction) {
+      case 'empire':
+        waveStartShieldPct += t === 1 ? 0.15 : t === 2 ? 0.35 : 0.65;
+        break;
+      case 'outlaw':
+        atkMult += t === 1 ? 0.18 : t === 2 ? 0.4 : 0.75;
+        break;
+      case 'forest':
+        hpRegenPerSec += t === 1 ? 0.02 : t === 2 ? 0.045 : 0.08;
+        break;
+      case 'tribe':
+        atkSpdMult += t === 1 ? 0.15 : t === 2 ? 0.35 : 0.65;
+        break;
+      case 'abyss':
+        crit += t === 1 ? 0.1 : t === 2 ? 0.22 : 0.38;
+        critMult += t * 0.2;
+        break;
+      case 'celestial':
+        rangeBonus += t === 1 ? 15 : t === 2 ? 35 : 60;
+        waveStartShieldPct += t * 0.08;
+        break;
+      case 'arcane':
+        if (def.attack_type === 'magic') {
+          atkMult += t === 1 ? 0.22 : t === 2 ? 0.5 : 0.95;
+        }
+        break;
+      case 'undead':
+        lifesteal += t === 1 ? 0.08 : t === 2 ? 0.18 : 0.3;
+        break;
+      case 'holy':
+        damageReduction += t === 1 ? 0.1 : t === 2 ? 0.2 : 0.35;
+        break;
+      case 'engineer':
+        atkMult += t === 1 ? 0.1 : t === 2 ? 0.24 : 0.45;
+        atkSpdMult += t === 1 ? 0.1 : t === 2 ? 0.24 : 0.45;
+        break;
+    }
+  }
+
+  return {
+    maxHp: Math.round(base.hp * hpMult),
+    atk: Math.round(base.atk * atkMult),
+    atkSpeed: Number((base.atk_speed * atkSpdMult).toFixed(2)),
+    range: base.range + rangeBonus,
+    moveSpeed: base.move_speed,
+    crit: Math.min(0.95, crit),
+    critMult,
+    lifesteal,
+    damageReduction: Math.min(0.7, damageReduction),
+    waveStartShieldPct,
+    hpRegenPerSec,
+    thornsPct,
+    chainTargets,
+    extraProjectiles,
+    chillSlowPct,
+    executeBelowPct,
+    splashRadius,
+    goldOnKill
+  };
+}
+
+export function refreshArmyStats(
+  run: RunState,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog,
+  restoreHp = true
+): void {
+  for (const unit of run.units) {
+    const stats = computeUnitStats(unit, run, meta, catalog);
+    unit.maxHp = stats.maxHp;
+    if (restoreHp) {
+      unit.hp = stats.maxHp;
+      unit.shield = Math.round(stats.maxHp * stats.waveStartShieldPct);
+    } else {
+      unit.hp = Math.min(unit.hp, unit.maxHp);
+    }
+  }
+}
+
+export function absorbSingleUnit(
+  run: RunState,
+  recipientUid: string,
+  donorUid: string,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog,
+  rng: () => number = Math.random
+): { ok: boolean; reason?: string; gainedLv: number; promoted: boolean } {
+  if (recipientUid === donorUid) return { ok: false, reason: 'SAME UNIT', gainedLv: 0, promoted: false };
+  const recipient = run.units.find((u) => u.uid === recipientUid);
+  const donorIdx = run.units.findIndex((u) => u.uid === donorUid);
+  if (!recipient || donorIdx === -1) return { ok: false, reason: 'MISSING UNIT', gainedLv: 0, promoted: false };
+
+  const donor = run.units[donorIdx];
+  if (donor.locked) return { ok: false, reason: 'DONOR IS LOCKED', gainedLv: 0, promoted: false };
+
+  const donorDef = catalog.alliesById[donor.defId] ?? catalog.allies[0];
+  const recipDef = catalog.alliesById[recipient.defId] ?? catalog.allies[0];
+
+  const tierGainMap: Record<number, number> = { 1: 1, 2: 2, 3: 4, 4: 7, 5: 12 };
+  const sameClassBonus = donorDef.class === recipDef.class ? 1 : 0;
+  const gainedLv = donor.absorbLv + (tierGainMap[donorDef.tier] ?? 1) - 1 + sameClassBonus;
+
+  recipient.absorbLv += Math.max(1, gainedLv);
+  recipient.promoXp += Math.max(1, Math.ceil(gainedLv * 0.8));
+  recipient.animState = 'absorb';
+  recipient.animTimer = 0.45;
+
+  run.units.splice(donorIdx, 1);
+  if (run.selectedUnitUid === donorUid) {
+    run.selectedUnitUid = recipient.uid;
+  }
+
+  if (run.cores.includes('nutrient_leaf') && run.spinsThisWave > 0) {
+    run.spinsThisWave = Math.max(0, run.spinsThisWave - 1);
+  }
+
+  // Imprint inheritance or fallback random imprint chance
+  const donorImprint = donor.imprints[0];
+  if (donorImprint) {
+    const canGraft =
+      recipient.imprints.length < recipDef.imprint_slots &&
+      !recipient.imprints.includes(donorImprint);
+    run.pendingImprint = {
+      recipientUid: recipient.uid,
+      donorName: donorDef.name,
+      imprintId: donorImprint,
+      canGraft,
+      convertBonusLv: 2
+    };
+  } else if (
+    recipient.imprints.length < recipDef.imprint_slots &&
+    donorDef.tier >= 2 &&
+    rng() < 0.35
+  ) {
+    const avail = IMPRINTS.filter((i) => !recipient.imprints.includes(i.id));
+    if (avail.length > 0) {
+      const picked = avail[Math.floor(rng() * avail.length)];
+      run.pendingImprint = {
+        recipientUid: recipient.uid,
+        donorName: donorDef.name,
+        imprintId: picked.id,
+        canGraft: true,
+        convertBonusLv: 2
+      };
+    }
+  }
+
+  // Promotion check
+  let promoted = false;
+  if (recipient.promoXp >= recipient.promoGoal && recipDef.promotes_to.length > 0) {
+    if (recipDef.promotes_to.length === 1) {
+      applyPromotion(recipient, recipDef.promotes_to[0], catalog);
+      promoted = true;
+    } else {
+      run.pendingPromotion = {
+        unitUid: recipient.uid,
+        options: [...recipDef.promotes_to]
+      };
+    }
+  }
+
+  // Awakening check (Dormant Power)
+  checkAwakeningTrigger(run, recipient, meta, catalog, rng);
+
+  refreshArmyStats(run, meta, catalog, true);
+  return { ok: true, gainedLv, promoted };
+}
+
+export function applyPromotion(
+  unit: UnitInstance,
+  targetDefId: string,
+  catalog: RosterCatalog
+): void {
+  const nextDef = catalog.alliesById[targetDefId];
+  if (!nextDef) return;
+  unit.defId = nextDef.id;
+  unit.promoXp = 0;
+  unit.promoGoal = nextDef.tier === 2 ? 5 : nextDef.tier === 3 ? 8 : nextDef.tier === 4 ? 12 : 999;
+  unit.animState = 'skill';
+  unit.animTimer = 0.6;
+}
+
+export function resolveImprintDecision(
+  run: RunState,
+  action: 'graft' | 'convert',
+  meta: MetaSaveV1,
+  catalog: RosterCatalog
+): void {
+  const pending = run.pendingImprint;
+  if (!pending) return;
+  const recipient = run.units.find((u) => u.uid === pending.recipientUid);
+  if (recipient) {
+    if (action === 'graft' && pending.canGraft) {
+      recipient.imprints.push(pending.imprintId);
+    } else {
+      recipient.absorbLv += pending.convertBonusLv;
+      recipient.promoXp += pending.convertBonusLv;
+    }
+  }
+  run.pendingImprint = null;
+  refreshArmyStats(run, meta, catalog, true);
+}
+
+export function checkAwakeningTrigger(
+  run: RunState,
+  unit: UnitInstance,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog,
+  rng: () => number = Math.random
+): void {
+  if ((meta.upgrades['dormant_power'] ?? 0) <= 0) return;
+  const def = catalog.alliesById[unit.defId];
+  if (!def || def.tier < 3) return;
+  if (run.pendingAwakening) return;
+
+  const thresholds: Array<30 | 60 | 100> = [30, 60, 100];
+  for (const th of thresholds) {
+    if (unit.absorbLv >= th && !unit.awakenedThresholds.includes(th)) {
+      const matching = AWAKENING_CARDS.filter((c) => c.threshold === th);
+      const others = AWAKENING_CARDS.filter(
+        (c) => c.threshold !== th && !unit.awakenings.includes(c.id)
+      );
+      const options: AwakeningCard[] = [...matching];
+      while (options.length < 3 && others.length > 0) {
+        const idx = Math.floor(rng() * others.length);
+        options.push(others.splice(idx, 1)[0]);
+      }
+      run.pendingAwakening = {
+        unitUid: unit.uid,
+        threshold: th,
+        options
+      };
+      return;
+    }
+  }
+}
+
+export function resolveAwakeningDecision(
+  run: RunState,
+  cardId: string,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog
+): void {
+  const pending = run.pendingAwakening;
+  if (!pending) return;
+  const unit = run.units.find((u) => u.uid === pending.unitUid);
+  if (unit) {
+    unit.awakenedThresholds.push(pending.threshold);
+    if (!unit.awakenings.includes(cardId)) {
+      unit.awakenings.push(cardId);
+    }
+  }
+  run.pendingAwakening = null;
+  refreshArmyStats(run, meta, catalog, true);
+}
+
+export function holdToAbsorbUnlocked(
+  run: RunState,
+  recipientUid: string,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog,
+  rng: () => number = Math.random
+): number {
+  const donors = run.units
+    .filter((u) => u.uid !== recipientUid && !u.locked)
+    .sort((a, b) => {
+      const ta = catalog.alliesById[a.defId]?.tier ?? 1;
+      const tb = catalog.alliesById[b.defId]?.tier ?? 1;
+      if (ta !== tb) return ta - tb;
+      return a.absorbLv - b.absorbLv;
+    });
+
+  let absorbed = 0;
+  for (const donor of donors) {
+    if (run.pendingImprint) {
+      resolveImprintDecision(
+        run,
+        run.pendingImprint.canGraft ? 'graft' : 'convert',
+        meta,
+        catalog
+      );
+    }
+    if (run.pendingPromotion) {
+      const u = run.units.find((x) => x.uid === run.pendingPromotion!.unitUid);
+      if (u && run.pendingPromotion.options[0]) {
+        applyPromotion(u, run.pendingPromotion.options[0], catalog);
+      }
+      run.pendingPromotion = null;
+    }
+    const res = absorbSingleUnit(run, recipientUid, donor.uid, meta, catalog, rng);
+    if (res.ok) absorbed += 1;
+  }
+  if (run.pendingImprint) {
+    resolveImprintDecision(
+      run,
+      run.pendingImprint.canGraft ? 'graft' : 'convert',
+      meta,
+      catalog
+    );
+  }
+  refreshArmyStats(run, meta, catalog, true);
+  return absorbed;
+}

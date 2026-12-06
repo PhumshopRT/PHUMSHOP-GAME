@@ -1,0 +1,713 @@
+import Phaser from 'phaser';
+import { SoundEngine } from '../audio/SoundEngine';
+import { STAGES_BY_ID } from '../data/stages';
+import { stepCombatSim, WaveRuntime } from '../systems/CombatSim';
+import {
+  MetaSaveV1,
+  RosterCatalog,
+  RunState,
+  StageId
+} from '../types/game';
+import {
+  ensureUnitTexturesAndAnims,
+  preloadAllPixelFx,
+  preloadCodexAtlasesIfPresent,
+  registerPixelFxAnimations
+} from './AssetLoader';
+import { FeelController } from './FeelController';
+import { FxManager } from './FxManager';
+
+export interface BattleBridge {
+  catalog: RosterCatalog;
+  sound: SoundEngine;
+  getRun: () => RunState | null;
+  getMeta: () => MetaSaveV1;
+  onSelectUnit: (uid: string) => void;
+  onMoveUnit: (uid: string, x: number, y: number) => void;
+  onAbsorbUnit: (recipientUid: string, donorUid: string) => void;
+  onWaveEnded: (won: boolean, failReason: string | null) => void;
+  onStateTick: () => void;
+}
+
+interface UnitView {
+  uid: string;
+  aura: Phaser.GameObjects.Ellipse;
+  sprite: Phaser.GameObjects.Sprite;
+  shadow: Phaser.GameObjects.Ellipse;
+  hpBg: Phaser.GameObjects.Rectangle;
+  hpFill: Phaser.GameObjects.Rectangle;
+  shieldFill: Phaser.GameObjects.Rectangle;
+  badgeText: Phaser.GameObjects.Text;
+  lockBadge: Phaser.GameObjects.Text;
+  currentAnim: string;
+}
+
+const RARITY_GLOW_HEX: Record<string, number> = {
+  normal: 0x090a14,
+  advanced: 0x60a5fa,
+  rare: 0xa855f7,
+  legendary: 0xfbbf24,
+  prism: 0x22d3ee,
+  special: 0xec4899
+};
+
+interface EnemyView {
+  uid: string;
+  sprite: Phaser.GameObjects.Sprite;
+  shadow: Phaser.GameObjects.Ellipse;
+  hpBg: Phaser.GameObjects.Rectangle;
+  hpFill: Phaser.GameObjects.Rectangle;
+  currentAnim: string;
+}
+
+const TIER_COLORS: Record<number, string> = {
+  1: '#e2e8f0',
+  2: '#60a5fa',
+  3: '#c084fc',
+  4: '#fbbf24',
+  5: '#67e8f9'
+};
+
+export class BattleScene extends Phaser.Scene {
+  private bridge!: BattleBridge;
+  private fx!: FxManager;
+  private feel = new FeelController();
+  private bgGraphics!: Phaser.GameObjects.Graphics;
+  private mapImage: Phaser.GameObjects.Image | null = null;
+  private overlayGraphics!: Phaser.GameObjects.Graphics;
+  private absorbLabel!: Phaser.GameObjects.Text;
+
+  private allyViews = new Map<string, UnitView>();
+  private enemyViews = new Map<string, EnemyView>();
+
+  private drawnStageId: StageId | null = null;
+  private waveRuntime: WaveRuntime | null = null;
+  private combatTickNotifyAccum = 0;
+
+  private draggingUid: string | null = null;
+  private dragStartX = 0;
+  private dragStartY = 0;
+  private dragOffsetX = 0;
+  private dragOffsetY = 0;
+  private hoverAbsorbTargetUid: string | null = null;
+
+  constructor() {
+    super('BattleScene');
+  }
+
+  public setBridge(bridge: BattleBridge): void {
+    this.bridge = bridge;
+  }
+
+  public preload(): void {
+    preloadAllPixelFx(this);
+    if (this.bridge) {
+      preloadCodexAtlasesIfPresent(this, this.bridge.catalog);
+    }
+  }
+
+  public create(): void {
+    registerPixelFxAnimations(this);
+    if (this.bridge) {
+      ensureUnitTexturesAndAnims(this, this.bridge.catalog);
+    }
+
+    this.fx = new FxManager(this);
+    this.bgGraphics = this.add.graphics().setDepth(0);
+    this.overlayGraphics = this.add.graphics().setDepth(5);
+    this.absorbLabel = this.add
+      .text(0, 0, 'ABSORB!', {
+        fontFamily: '"Press Start 2P", monospace',
+        fontSize: '8px',
+        color: '#fde047',
+        stroke: '#14121d',
+        strokeThickness: 3
+      })
+      .setOrigin(0.5)
+      .setDepth(90)
+      .setVisible(false);
+
+    this.setupPointerHandlers();
+    this.syncFromBridge();
+  }
+
+  public setWaveRuntime(runtime: WaveRuntime | null): void {
+    this.waveRuntime = runtime;
+    if (!runtime) {
+      this.clearEnemyViews();
+    }
+  }
+
+  public playSummonFx(x: number, y: number, isPrism = false): void {
+    if (!this.fx) return;
+    this.fx.playFx(isPrism ? 'level-up' : 'collect-burst', x, y, { scale: isPrism ? 0.56 : 0.48 });
+    this.feel.triggerTier(this, isPrism ? 'large' : 'small');
+  }
+
+  public playAbsorbFx(x: number, y: number): void {
+    if (!this.fx) return;
+    this.fx.playFx('level-up', x, y, { scale: 0.52 });
+    const view = [...this.allyViews.values()].find(
+      (v) => Math.hypot(v.sprite.x - x, v.sprite.y - y) < 8
+    );
+    if (view) this.feel.popSprite(this, view.sprite);
+    this.feel.triggerTier(this, 'medium');
+  }
+
+  public playJackpotFx(): void {
+    if (!this.fx) return;
+    this.fx.playFx('level-up', 165, 165, { scale: 0.72 });
+    this.fx.playFx('frost-nova', 165, 175, { scale: 0.55 });
+    this.feel.triggerTier(this, 'large');
+    this.feel.flashCamera(this, 0xfef08a, 140);
+  }
+
+  public syncFromBridge(): void {
+    if (!this.bridge || !this.bgGraphics) return;
+    const run = this.bridge.getRun();
+    const meta = this.bridge.getMeta();
+    this.feel.configure(meta.settings.shakeStrength, meta.settings.reduceFlash);
+
+    const stageId: StageId = run?.stageId ?? 'open_forest';
+    if (this.drawnStageId !== stageId) {
+      this.drawStageBackground(stageId);
+      this.drawnStageId = stageId;
+    }
+
+    if (!run) {
+      this.clearAllViews();
+      this.overlayGraphics.clear();
+      return;
+    }
+
+    this.reconcileAllies(run);
+    this.reconcileEnemies();
+    this.drawPrepOverlay(run);
+  }
+
+  private drawStageBackground(stageId: StageId): void {
+    const stage = STAGES_BY_ID[stageId] ?? STAGES_BY_ID.open_forest;
+    const p = stage.palette;
+    const g = this.bgGraphics;
+    g.clear();
+
+    if (this.mapImage) {
+      this.mapImage.destroy();
+      this.mapImage = null;
+    }
+
+    const W = 460;
+    const H = 296;
+
+    // Auto-use Codex ChatGPT-generated map image if present in public/assets/maps/<stageId>.png
+    const mapKey = `map_${stageId}`;
+    if (this.textures.exists(mapKey)) {
+      this.mapImage = this.add.image(0, 0, mapKey).setOrigin(0, 0).setDisplaySize(W, H).setDepth(0);
+      return;
+    }
+
+    const horizonY = 96;
+
+    // Sky gradient bands
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(p.skyTop).color);
+    g.fillRect(0, 0, W, 46);
+    g.fillStyle(Phaser.Display.Color.HexStringToColor(p.skyBottom).color);
+    g.fillRect(0, 46, W, horizonY - 46);
+
+    // Jagged ridge / mountain silhouette along horizon (Slotbound Wasteland cliff aesthetic)
+    const ridgeCol = Phaser.Display.Color.HexStringToColor(p.horizon).color;
+    const cliffDark = Phaser.Display.Color.HexStringToColor(p.propPrimary).color;
+    const cliffAcc = Phaser.Display.Color.HexStringToColor(p.propSecondary).color;
+
+    g.fillStyle(ridgeCol);
+    g.fillRect(0, horizonY - 22, W, 24);
+    for (let x = 0; x < W; x += 22) {
+      const h = 14 + ((x * 19) % 28);
+      g.fillStyle(cliffDark);
+      g.fillRect(x, horizonY - h, 18, h);
+      g.fillStyle(ridgeCol);
+      g.fillRect(x + 2, horizonY - h + 4, 12, h - 4);
+    }
+
+    // Stage-specific crisp pixel props in the upper 38% (keeping lower combat field uncluttered!)
+    if (stageId === 'wasteland') {
+      // Bleached ribcage & monster skull bones along the cliff base
+      g.fillStyle(0xe7e0d2);
+      g.fillRect(194, horizonY - 18, 22, 14);
+      g.fillRect(190, horizonY - 12, 6, 8);
+      g.fillStyle(0x78563c);
+      g.fillRect(198, horizonY - 14, 4, 4);
+      g.fillRect(206, horizonY - 14, 4, 4);
+      for (let r = 0; r < 4; r++) {
+        g.fillStyle(0xd6cdbc);
+        g.fillRect(222 + r * 7, horizonY - 14 - (r % 2) * 3, 3, 14);
+      }
+    } else if (stageId === 'open_forest') {
+      for (const px of [44, 118, 290, 362, 420]) {
+        g.fillStyle(cliffAcc);
+        g.fillRect(px - 3, horizonY - 16, 6, 18);
+        g.fillStyle(cliffDark);
+        g.fillRect(px - 13, horizonY - 36, 26, 22);
+        g.fillRect(px - 8, horizonY - 43, 16, 8);
+      }
+    } else {
+      for (const px of [60, 160, 270, 380]) {
+        g.fillStyle(cliffAcc);
+        g.fillRect(px - 4, horizonY - 24, 8, 24);
+        g.fillStyle(0xffffff, 0.28);
+        g.fillRect(px - 2, horizonY - 22, 2, 12);
+      }
+    }
+
+    // Clean sandy / grassy combat lane
+    const gTop = Phaser.Display.Color.HexStringToColor(p.groundTop).color;
+    const gBody = Phaser.Display.Color.HexStringToColor(p.groundBody).color;
+    const gAcc = Phaser.Display.Color.HexStringToColor(p.groundAccent).color;
+
+    g.fillStyle(gTop);
+    g.fillRect(0, horizonY, W, 18);
+    g.fillStyle(gBody);
+    g.fillRect(0, horizonY + 18, W, H - horizonY - 18);
+
+    // Subtle ground pebbles / shadow cracks
+    g.fillStyle(gAcc, 0.42);
+    for (let i = 0; i < 16; i++) {
+      const tx = 44 + ((i * 73) % 390);
+      const ty = 114 + ((i * 47) % 162);
+      g.fillRect(tx, ty, 6, 2);
+      g.fillRect(tx + 2, ty - 2, 2, 2);
+    }
+
+    // Left Bastion Defense Line
+    g.fillStyle(0x2a2335);
+    g.fillRect(0, horizonY - 6, 20, H - horizonY + 6);
+    g.fillStyle(0x524663);
+    g.fillRect(3, horizonY - 2, 13, H - horizonY);
+    g.fillStyle(0xfbbf24);
+    g.fillRect(17, horizonY, 2, H - horizonY);
+
+    // Enemy spawn threshold on far right
+    g.fillStyle(0x14121d, 0.45);
+    g.fillRect(446, horizonY + 4, 14, H - horizonY - 8);
+    g.fillStyle(0xef4444, 0.55);
+    g.fillRect(444, horizonY + 14, 2, H - horizonY - 28);
+  }
+
+  private drawPrepOverlay(run: RunState): void {
+    const g = this.overlayGraphics;
+    g.clear();
+
+    if (run.phase === 'prep') {
+      // Subtle deployment zone border on the left side
+      g.lineStyle(1, 0x94a3b8, 0.3);
+      g.strokeRect(28, 92, 268, 178);
+    }
+
+    // Highlight selected unit
+    if (run.selectedUnitUid) {
+      const sel = run.units.find((u) => u.uid === run.selectedUnitUid);
+      if (sel && sel.hp > 0) {
+        g.lineStyle(2, run.absorbMode ? 0xfbbf24 : 0x38bdf8, 0.9);
+        g.strokeEllipse(sel.x, sel.y + 1, 24, 10);
+      }
+    }
+
+    // Highlight hovered Absorb target during drag
+    if (this.hoverAbsorbTargetUid) {
+      const target = run.units.find((u) => u.uid === this.hoverAbsorbTargetUid);
+      if (target) {
+        g.lineStyle(2, 0x4ade80, 1);
+        g.strokeEllipse(target.x, target.y + 1, 30, 14);
+        this.absorbLabel.setPosition(Math.round(target.x), Math.round(target.y - 38));
+        this.absorbLabel.setVisible(true);
+      }
+    } else {
+      this.absorbLabel.setVisible(false);
+    }
+  }
+
+  private reconcileAllies(run: RunState): void {
+    const catalog = this.bridge.catalog;
+    const aliveIds = new Set(run.units.map((u) => u.uid));
+
+    for (const [uid, view] of this.allyViews.entries()) {
+      if (!aliveIds.has(uid)) {
+        view.aura.destroy();
+        view.sprite.destroy();
+        view.shadow.destroy();
+        view.hpBg.destroy();
+        view.hpFill.destroy();
+        view.shieldFill.destroy();
+        view.badgeText.destroy();
+        view.lockBadge.destroy();
+        this.allyViews.delete(uid);
+      }
+    }
+
+    for (const unit of run.units) {
+      const def = catalog.alliesById[unit.defId] ?? catalog.allies[0];
+      const texKey = `unit_${def.id}`;
+      let view = this.allyViews.get(unit.uid);
+
+      if (!view) {
+        const auraColor = RARITY_GLOW_HEX[def.grade] ?? 0x090a14;
+        const aura = this.add.ellipse(unit.x, unit.y - 10, 26, 26, auraColor, def.tier >= 2 || def.class === 'jester' ? 0.34 : 0).setDepth(9);
+        const shadow = this.add.ellipse(unit.x, unit.y + 1, 18, 6, 0x090a14, 0.45).setDepth(10);
+        const sprite = this.add.sprite(unit.x, unit.y, texKey).setDepth(Math.round(unit.y));
+        sprite.setOrigin(def.assets.anchor[0], def.assets.anchor[1]);
+
+        const hpBg = this.add.rectangle(unit.x, unit.y - 31, 22, 4, 0x14121d).setDepth(45);
+        const hpFill = this.add.rectangle(unit.x - 10, unit.y - 31, 20, 2, 0x4ade80).setOrigin(0, 0.5).setDepth(46);
+        const shieldFill = this.add.rectangle(unit.x - 10, unit.y - 34, 20, 2, 0x38bdf8).setOrigin(0, 0.5).setDepth(46);
+
+        const badgeText = this.add
+          .text(unit.x, unit.y - 39, '', {
+            fontFamily: '"Press Start 2P", monospace',
+            fontSize: '6px',
+            color: '#f8fafc',
+            stroke: '#14121d',
+            strokeThickness: 2
+          })
+          .setOrigin(0.5)
+          .setDepth(47);
+
+        const lockBadge = this.add
+          .text(unit.x + 11, unit.y - 24, 'L', {
+            fontFamily: '"Press Start 2P", monospace',
+            fontSize: '6px',
+            color: '#fde047',
+            backgroundColor: '#14121d',
+            padding: { x: 1, y: 1 }
+          })
+          .setOrigin(0.5)
+          .setDepth(48);
+
+        view = {
+          uid: unit.uid,
+          aura,
+          sprite,
+          shadow,
+          hpBg,
+          hpFill,
+          shieldFill,
+          badgeText,
+          lockBadge,
+          currentAnim: ''
+        };
+        this.allyViews.set(unit.uid, view);
+      }
+
+      if (view.sprite.texture.key !== texKey && this.textures.exists(texKey)) {
+        view.sprite.setTexture(texKey);
+        view.currentAnim = '';
+      }
+
+      const dead = unit.hp <= 0;
+      const drawX = this.draggingUid === unit.uid ? view.sprite.x : unit.x;
+      const drawY = this.draggingUid === unit.uid ? view.sprite.y : unit.y;
+
+      view.aura.setVisible(!dead && (def.tier >= 2 || def.class === 'jester'));
+      view.sprite.setVisible(!dead);
+      view.shadow.setVisible(!dead);
+      view.hpBg.setVisible(!dead);
+      view.hpFill.setVisible(!dead);
+      view.shieldFill.setVisible(!dead && unit.shield > 0);
+      view.badgeText.setVisible(!dead);
+      view.lockBadge.setVisible(!dead && unit.locked);
+
+      if (!dead) {
+        view.aura.setPosition(Math.round(drawX), Math.round(drawY - 12));
+        view.aura.setFillStyle(RARITY_GLOW_HEX[def.grade] ?? 0x090a14, def.tier >= 2 || def.class === 'jester' ? 0.34 : 0);
+        view.aura.setDepth(Math.max(8, Math.round(drawY) - 1));
+        view.sprite.setPosition(Math.round(drawX), Math.round(drawY));
+        view.sprite.setDepth(this.draggingUid === unit.uid ? 75 : Math.round(drawY));
+        view.shadow.setPosition(Math.round(drawX), Math.round(drawY + 1));
+
+        const hpRatio = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
+        view.hpBg.setPosition(Math.round(drawX), Math.round(drawY - 31));
+        view.hpFill.setPosition(Math.round(drawX - 10), Math.round(drawY - 31));
+        view.hpFill.width = Math.max(1, Math.round(20 * hpRatio));
+        view.hpFill.setFillStyle(hpRatio > 0.45 ? 0x4ade80 : hpRatio > 0.2 ? 0xfbbf24 : 0xef4444);
+
+        const shieldRatio = Math.max(0, Math.min(1, unit.shield / Math.max(1, unit.maxHp)));
+        view.shieldFill.setPosition(Math.round(drawX - 10), Math.round(drawY - 34));
+        view.shieldFill.width = Math.max(1, Math.round(20 * shieldRatio));
+
+        view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - 39));
+        view.badgeText.setColor(TIER_COLORS[def.tier] ?? '#f8fafc');
+        view.badgeText.setText(`${def.tier}* L${unit.absorbLv}`);
+
+        view.lockBadge.setPosition(Math.round(drawX + 12), Math.round(drawY - 26));
+
+        view.sprite.setTint(unit.hitFlashTimer > 0 ? 0xffaaaa : 0xffffff);
+
+        const desiredAnim = `${texKey}:${unit.animState}`;
+        if (view.currentAnim !== desiredAnim && this.anims.exists(desiredAnim)) {
+          view.sprite.play(desiredAnim);
+          view.currentAnim = desiredAnim;
+        }
+      }
+    }
+  }
+
+  private reconcileEnemies(): void {
+    const enemies = this.waveRuntime?.enemies ?? [];
+    const aliveIds = new Set(enemies.map((e) => e.uid));
+
+    for (const [uid, view] of this.enemyViews.entries()) {
+      if (!aliveIds.has(uid)) {
+        view.sprite.destroy();
+        view.shadow.destroy();
+        view.hpBg.destroy();
+        view.hpFill.destroy();
+        this.enemyViews.delete(uid);
+      }
+    }
+
+    for (const enemy of enemies) {
+      const texKey = `unit_${enemy.defId}`;
+      let view = this.enemyViews.get(enemy.uid);
+
+      if (!view) {
+        const shadow = this.add
+          .ellipse(enemy.x, enemy.y + 1, enemy.isBoss ? 44 : 18, enemy.isBoss ? 12 : 6, 0x090a14, 0.5)
+          .setDepth(10);
+        const sprite = this.add.sprite(enemy.x, enemy.y, texKey).setDepth(Math.round(enemy.y));
+        const anchorY = enemy.isBoss ? 0.925 : 0.9167;
+        sprite.setOrigin(0.5, anchorY);
+
+        const barW = enemy.isBoss ? 46 : 20;
+        const barYOff = enemy.isBoss ? 64 : 30;
+        const hpBg = this.add.rectangle(enemy.x, enemy.y - barYOff, barW + 2, 4, 0x14121d).setDepth(45);
+        const hpFill = this.add
+          .rectangle(enemy.x - barW / 2, enemy.y - barYOff, barW, 2, enemy.isBoss ? 0xfacc15 : 0xef4444)
+          .setOrigin(0, 0.5)
+          .setDepth(46);
+
+        view = { uid: enemy.uid, sprite, shadow, hpBg, hpFill, currentAnim: '' };
+        this.enemyViews.set(enemy.uid, view);
+      }
+
+      const barW = enemy.isBoss ? 46 : 20;
+      const barYOff = enemy.isBoss ? 64 : 30;
+      const hpRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
+
+      view.sprite.setPosition(Math.round(enemy.x), Math.round(enemy.y));
+      view.sprite.setDepth(Math.round(enemy.y));
+      view.shadow.setPosition(Math.round(enemy.x), Math.round(enemy.y + 1));
+
+      view.hpBg.setPosition(Math.round(enemy.x), Math.round(enemy.y - barYOff));
+      view.hpFill.setPosition(Math.round(enemy.x - barW / 2), Math.round(enemy.y - barYOff));
+      view.hpFill.width = Math.max(1, Math.round(barW * hpRatio));
+
+      if (enemy.hitFlashTimer > 0) view.sprite.setTint(0xffffff);
+      else if (enemy.slowTimer > 0) view.sprite.setTint(0x67e8f9);
+      else view.sprite.clearTint();
+
+      const desiredAnim = `${texKey}:${enemy.animState}`;
+      if (view.currentAnim !== desiredAnim && this.anims.exists(desiredAnim)) {
+        view.sprite.play(desiredAnim);
+        view.currentAnim = desiredAnim;
+      }
+    }
+  }
+
+  private clearEnemyViews(): void {
+    for (const view of this.enemyViews.values()) {
+      view.sprite.destroy();
+      view.shadow.destroy();
+      view.hpBg.destroy();
+      view.hpFill.destroy();
+    }
+    this.enemyViews.clear();
+  }
+
+  private clearAllViews(): void {
+    for (const view of this.allyViews.values()) {
+      view.aura.destroy();
+      view.sprite.destroy();
+      view.shadow.destroy();
+      view.hpBg.destroy();
+      view.hpFill.destroy();
+      view.shieldFill.destroy();
+      view.badgeText.destroy();
+      view.lockBadge.destroy();
+    }
+    this.allyViews.clear();
+    this.clearEnemyViews();
+  }
+
+  private setupPointerHandlers(): void {
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!this.bridge) return;
+      this.bridge.sound.unlock();
+      const run = this.bridge.getRun();
+      if (!run) return;
+
+      // Find nearest unit within generous touch hit radius (26px in 460x296 virtual space)
+      let hitUid: string | null = null;
+      let bestDist = 28;
+      for (const unit of run.units) {
+        if (unit.hp <= 0) continue;
+        const d = Math.hypot(pointer.x - unit.x, pointer.y - (unit.y - 12));
+        if (d < bestDist) {
+          bestDist = d;
+          hitUid = unit.uid;
+        }
+      }
+
+      if (!hitUid) return;
+
+      if (run.phase === 'prep' && run.absorbMode && run.selectedUnitUid && run.selectedUnitUid !== hitUid) {
+        const donor = run.units.find((u) => u.uid === hitUid);
+        if (donor && !donor.locked) {
+          this.bridge.onAbsorbUnit(run.selectedUnitUid, hitUid);
+          return;
+        }
+      }
+
+      this.bridge.onSelectUnit(hitUid);
+
+      if (run.phase === 'prep') {
+        const unit = run.units.find((u) => u.uid === hitUid)!;
+        this.draggingUid = hitUid;
+        this.dragStartX = unit.x;
+        this.dragStartY = unit.y;
+        this.dragOffsetX = unit.x - pointer.x;
+        this.dragOffsetY = unit.y - pointer.y;
+        this.hoverAbsorbTargetUid = null;
+      }
+    });
+
+    this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (!this.draggingUid || !this.bridge) return;
+      const run = this.bridge.getRun();
+      if (!run || run.phase !== 'prep') return;
+
+      const view = this.allyViews.get(this.draggingUid);
+      const draggedUnit = run.units.find((u) => u.uid === this.draggingUid);
+      if (!view || !draggedUnit) return;
+
+      const nx = Math.max(34, Math.min(286, pointer.x + this.dragOffsetX));
+      const ny = Math.max(96, Math.min(262, pointer.y + this.dragOffsetY));
+      view.sprite.setPosition(Math.round(nx), Math.round(ny));
+      view.shadow.setPosition(Math.round(nx), Math.round(ny + 1));
+
+      // Check Absorb target hover (only if dragged unit is unlocked)
+      let hoverTarget: string | null = null;
+      if (!draggedUnit.locked) {
+        let best = 24;
+        for (const other of run.units) {
+          if (other.uid === this.draggingUid) continue;
+          const d = Math.hypot(nx - other.x, ny - other.y);
+          if (d < best) {
+            best = d;
+            hoverTarget = other.uid;
+          }
+        }
+      }
+      this.hoverAbsorbTargetUid = hoverTarget;
+      this.drawPrepOverlay(run);
+    });
+
+    const finishDrag = () => {
+      if (!this.draggingUid || !this.bridge) return;
+      const run = this.bridge.getRun();
+      const draggedUid = this.draggingUid;
+      const view = this.allyViews.get(draggedUid);
+      const targetUid = this.hoverAbsorbTargetUid;
+
+      this.draggingUid = null;
+      this.hoverAbsorbTargetUid = null;
+
+      if (run && run.phase === 'prep' && view) {
+        if (targetUid) {
+          view.sprite.setPosition(this.dragStartX, this.dragStartY);
+          this.bridge.onAbsorbUnit(targetUid, draggedUid);
+        } else {
+          this.bridge.onMoveUnit(draggedUid, Math.round(view.sprite.x), Math.round(view.sprite.y));
+        }
+      }
+      this.syncFromBridge();
+    };
+
+    this.input.on('pointerup', finishDrag);
+    this.input.on('pointerupoutside', finishDrag);
+  }
+
+  public update(_time: number, deltaMs: number): void {
+    const realDt = Math.min(0.05, deltaMs / 1000);
+    this.feel.update(this, realDt);
+
+    if (!this.bridge) return;
+    const run = this.bridge.getRun();
+    const meta = this.bridge.getMeta();
+    if (!run || run.phase !== 'combat' || !this.waveRuntime || this.waveRuntime.finished) {
+      return;
+    }
+
+    const simDt = realDt * meta.settings.battleSpeed;
+    const events = stepCombatSim(
+      run,
+      this.waveRuntime,
+      meta,
+      this.bridge.catalog,
+      simDt
+    );
+
+    for (const ev of events) {
+      if (ev.type === 'projectile' && ev.targetX !== undefined && ev.targetY !== undefined) {
+        this.fx.spawnProjectile(ev.x, ev.y, ev.targetX, ev.targetY, ev.classId ?? 'archer');
+      } else if (ev.type === 'hit' || ev.type === 'crit') {
+        if (ev.fxKey) {
+          this.fx.playFx(ev.fxKey, ev.x, ev.y);
+        }
+        if (ev.value) {
+          this.fx.spawnDamageNumber(ev.x, ev.y, ev.value, ev.type === 'crit' ? 'crit' : 'normal');
+        }
+        this.bridge.sound.playHit(ev.type === 'crit');
+        if (ev.type === 'crit' || ev.isBoss) {
+          this.feel.triggerTier(this, ev.isBoss ? 'medium' : 'small');
+        }
+      } else if (ev.type === 'heal') {
+        if (ev.fxKey) this.fx.playFx(ev.fxKey, ev.x, ev.y);
+        if (ev.value) this.fx.spawnDamageNumber(ev.x, ev.y, ev.value, 'heal');
+        this.bridge.sound.playHeal();
+      } else if (ev.type === 'block') {
+        if (ev.fxKey) this.fx.playFx(ev.fxKey, ev.x, ev.y, { scale: 0.48 });
+      } else if (ev.type === 'skill') {
+        if (ev.fxKey) this.fx.playFx(ev.fxKey, ev.x, ev.y, { scale: 0.48 });
+        if (ev.fxKey === 'coin-drop') this.bridge.sound.playCoin();
+      } else if (ev.type === 'enemy_die' || ev.type === 'ally_die') {
+        if (ev.fxKey) this.fx.playFx(ev.fxKey, ev.x, ev.y);
+        if (ev.isBoss) {
+          this.feel.triggerTier(this, 'large');
+          this.feel.flashCamera(this, 0xfef08a, 140);
+        }
+      } else if (ev.type === 'leak' || ev.type === 'judgment_fail') {
+        if (ev.fxKey) this.fx.playFx(ev.fxKey, ev.x, ev.y);
+        this.feel.triggerTier(this, 'large');
+        this.feel.flashCamera(this, 0xef4444, 150);
+        this.bridge.sound.playHeartLost();
+      } else if (ev.type === 'wave_clear') {
+        this.fx.playFx('level-up', 220, 175, { scale: 0.65 });
+      }
+    }
+
+    this.reconcileAllies(run);
+    this.reconcileEnemies();
+
+    this.combatTickNotifyAccum += realDt;
+    if (this.combatTickNotifyAccum >= 0.12) {
+      this.combatTickNotifyAccum = 0;
+      this.bridge.onStateTick();
+    }
+
+    if (this.waveRuntime.finished) {
+      const won = this.waveRuntime.won;
+      const reason = this.waveRuntime.failReason;
+      this.waveRuntime = null;
+      this.bridge.onWaveEnded(won, reason);
+    }
+  }
+}

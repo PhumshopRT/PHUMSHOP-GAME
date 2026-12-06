@@ -1,0 +1,177 @@
+{
+  "source": {
+    "repository": "https://github.com/patch-gg/pixelfx",
+    "commit": "5294518ce7c72e48b6100a744596e0acf57f2826",
+    "license": "MIT"
+  },
+  "effects": [
+    {
+      "id": "slash_sword",
+      "source_id": "melee/sword-slash",
+      "intended_for": "Warrior",
+      "sheet": "assets/effects/pixelfx/slash_sword.png",
+      "atlas": "assets/effects/pixelfx/slash_sword.json",
+      "frame_size": [
+        136,
+        104
+      ],
+      "frames": 24,
+      "columns": 5,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        44,
+        92
+      ],
+      "windup_seconds": 0.55,
+      "recovery_seconds": 0.10999999999999999,
+      "hit_freeze_seconds": [
+        0.14
+      ],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "heavy_cleave",
+      "source_id": "melee/heavy-cleave",
+      "intended_for": "Warrior",
+      "sheet": "assets/effects/pixelfx/heavy_cleave.png",
+      "atlas": "assets/effects/pixelfx/heavy_cleave.json",
+      "frame_size": [
+        208,
+        116
+      ],
+      "frames": 58,
+      "columns": 6,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        68,
+        96
+      ],
+      "windup_seconds": 0.42,
+      "recovery_seconds": 0,
+      "hit_freeze_seconds": [
+        0.2
+      ],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "double_slash",
+      "source_id": "melee/double-slash",
+      "intended_for": "Duelist",
+      "sheet": "assets/effects/pixelfx/double_slash.png",
+      "atlas": "assets/effects/pixelfx/double_slash.json",
+      "frame_size": [
+        164,
+        108
+      ],
+      "frames": 25,
+      "columns": 5,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        44,
+        92
+      ],
+      "windup_seconds": 0.42,
+      "recovery_seconds": 0.12,
+      "hit_freeze_seconds": [
+        0.05,
+        0.14
+      ],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "critical_hit",
+      "source_id": "impacts/crit-hit",
+      "intended_for": "Duelist",
+      "sheet": "assets/effects/pixelfx/critical_hit.png",
+      "atlas": "assets/effects/pixelfx/critical_hit.json",
+      "frame_size": [
+        216,
+        136
+      ],
+      "frames": 28,
+      "columns": 5,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        84,
+        106
+      ],
+      "windup_seconds": null,
+      "recovery_seconds": null,
+      "hit_freeze_seconds": [],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "mana_burst",
+      "source_id": "arcane/mana-burst",
+      "intended_for": "Mage",
+      "sheet": "assets/effects/pixelfx/mana_burst.png",
+      "atlas": "assets/effects/pixelfx/mana_burst.json",
+      "frame_size": [
+        208,
+        150
+      ],
+      "frames": 55,
+      "columns": 7,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        104,
+        124
+      ],
+      "windup_seconds": null,
+      "recovery_seconds": null,
+      "hit_freeze_seconds": [],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "holy_heal",
+      "source_id": "holy/heal",
+      "intended_for": "Mage support",
+      "sheet": "assets/effects/pixelfx/holy_heal.png",
+      "atlas": "assets/effects/pixelfx/holy_heal.json",
+      "frame_size": [
+        80,
+        104
+      ],
+      "frames": 58,
+      "columns": 9,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        40,
+        92
+      ],
+      "windup_seconds": 0.3,
+      "recovery_seconds": 0,
+      "hit_freeze_seconds": [],
+      "translucent_glow_preserved": true
+    },
+    {
+      "id": "healing_bloom",
+      "source_id": "nature/healing-bloom",
+      "intended_for": "Mage support",
+      "sheet": "assets/effects/pixelfx/healing_bloom.png",
+      "atlas": "assets/effects/pixelfx/healing_bloom.json",
+      "frame_size": [
+        124,
+        120
+      ],
+      "frames": 100,
+      "columns": 10,
+      "fps": 30,
+      "loop": false,
+      "pivot": [
+        62,
+        108
+      ],
+      "windup_seconds": null,
+      "recovery_seconds": null,
+      "hit_freeze_seconds": [],
+      "translucent_glow_preserved": true
+    }
+  ]
+}

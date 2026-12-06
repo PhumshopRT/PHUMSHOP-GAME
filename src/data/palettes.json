@@ -1,0 +1,233 @@
+{
+  "outline": {
+    "ink": "#181425",
+    "rule": "1 px hue-shifted dark outline"
+  },
+  "skin_ramps": {
+    "warm": [
+      "#f6c99f",
+      "#d98e68",
+      "#9d594f"
+    ],
+    "deep": [
+      "#c88468",
+      "#92554b",
+      "#603a43"
+    ],
+    "olive": [
+      "#dfbd89",
+      "#aa8359",
+      "#685347"
+    ],
+    "pale": [
+      "#f4e0c8",
+      "#c9a58d",
+      "#8d6e75"
+    ],
+    "cool": [
+      "#b7d4d2",
+      "#7fa9aa",
+      "#526f7b"
+    ],
+    "ashen": [
+      "#d6d0c1",
+      "#9d988c",
+      "#686b68"
+    ],
+    "blue": [
+      "#a8c7e9",
+      "#6e8eb7",
+      "#4e5d84"
+    ],
+    "gold": [
+      "#ffe0a1",
+      "#cfaa67",
+      "#916947"
+    ]
+  },
+  "hair_ramps": [
+    [
+      "#28233a",
+      "#51405a",
+      "#84627a"
+    ],
+    [
+      "#67372e",
+      "#a3543f",
+      "#d08a58"
+    ],
+    [
+      "#423b32",
+      "#79644a",
+      "#b39469"
+    ],
+    [
+      "#496b4e",
+      "#79a45c",
+      "#c1cf7b"
+    ],
+    [
+      "#253c57",
+      "#416d8c",
+      "#79b6c1"
+    ],
+    [
+      "#7852a2",
+      "#ac78ca",
+      "#e6a7e2"
+    ],
+    [
+      "#aeb5c4",
+      "#dce6ec",
+      "#fff4dc"
+    ],
+    [
+      "#703b58",
+      "#b54f79",
+      "#ec8ba5"
+    ]
+  ],
+  "materials": {
+    "metal": [
+      "#3a394a",
+      "#797f96",
+      "#b8c5d6",
+      "#f2f6ff"
+    ],
+    "cloth": "faction primary/secondary ramps",
+    "leather": "faction shadow ramps",
+    "fur": "faction secondary ramps"
+  },
+  "factions": {
+    "empire": {
+      "primary": "#3159a2",
+      "shadow": "#1e326d",
+      "light": "#6d9be2",
+      "secondary": "#b88932",
+      "sec_shadow": "#71501f",
+      "accent": "#f5d77e",
+      "motif": "crown / lion"
+    },
+    "outlaw": {
+      "primary": "#a83e48",
+      "shadow": "#642834",
+      "light": "#df6b69",
+      "secondary": "#34313e",
+      "sec_shadow": "#211f2a",
+      "accent": "#f1a38c",
+      "motif": "bandana / spikes"
+    },
+    "forest": {
+      "primary": "#347d50",
+      "shadow": "#204a39",
+      "light": "#76bd72",
+      "secondary": "#71513b",
+      "sec_shadow": "#49372d",
+      "accent": "#c7e58c",
+      "motif": "leaves / antlers"
+    },
+    "tribe": {
+      "primary": "#bb7d38",
+      "shadow": "#71452a",
+      "light": "#e3b55e",
+      "secondary": "#dfd0a0",
+      "sec_shadow": "#8c7954",
+      "accent": "#f4e6b7",
+      "motif": "fur / bone / feathers"
+    },
+    "abyss": {
+      "primary": "#563d91",
+      "shadow": "#30274e",
+      "light": "#9479d1",
+      "secondary": "#257e83",
+      "sec_shadow": "#184e5b",
+      "accent": "#64e1cb",
+      "motif": "horns / eldritch eye"
+    },
+    "celestial": {
+      "primary": "#c9d8e7",
+      "shadow": "#8296ad",
+      "light": "#f4fbff",
+      "secondary": "#5bb7d4",
+      "sec_shadow": "#377b9a",
+      "accent": "#ffdf80",
+      "motif": "halo / feather"
+    },
+    "arcane": {
+      "primary": "#814ca9",
+      "shadow": "#4d326d",
+      "light": "#c277d5",
+      "secondary": "#b34b9d",
+      "sec_shadow": "#74356f",
+      "accent": "#f0a3ed",
+      "motif": "runes / stars"
+    },
+    "undead": {
+      "primary": "#b9b69b",
+      "shadow": "#6f725d",
+      "light": "#e8e2bc",
+      "secondary": "#538453",
+      "sec_shadow": "#365c42",
+      "accent": "#a8ed77",
+      "motif": "skull / shroud"
+    },
+    "holy": {
+      "primary": "#aeb9c8",
+      "shadow": "#6d778b",
+      "light": "#eef5ff",
+      "secondary": "#c49c42",
+      "sec_shadow": "#846524",
+      "accent": "#ffeb9b",
+      "motif": "cross / radiant crest"
+    },
+    "engineer": {
+      "primary": "#b77a3f",
+      "shadow": "#71472e",
+      "light": "#dfaa61",
+      "secondary": "#5a9eae",
+      "sec_shadow": "#376675",
+      "accent": "#9df5ee",
+      "motif": "goggles / clockwork"
+    }
+  },
+  "tier_glow_ramps": {
+    "normal": [
+      "#594c61",
+      "#776283",
+      "#a48bb3"
+    ],
+    "advanced": [
+      "#7287a5",
+      "#a9c5df",
+      "#e0efff"
+    ],
+    "rare": [
+      "#2a9fbd",
+      "#57ddf5",
+      "#c6fbff"
+    ],
+    "legendary": [
+      "#bd8124",
+      "#ffcb55",
+      "#fff1a6"
+    ],
+    "prism": [
+      "#9b42d4",
+      "#e96eff",
+      "#b3faff",
+      "#fff0a1"
+    ]
+  },
+  "lighting": {
+    "key": "top-left",
+    "angle_degrees": 315,
+    "shading_tones": "3-4"
+  },
+  "alpha": {
+    "allowed": [
+      0,
+      255
+    ],
+    "filter": "nearest-neighbor"
+  }
+}

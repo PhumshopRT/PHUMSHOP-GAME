@@ -1,0 +1,178 @@
+{
+  "status": "pass",
+  "summary": {
+    "checks": 13,
+    "passed": 13,
+    "failed": 0,
+    "unit_sprite_hashes": 185
+  },
+  "checks": [
+    {
+      "name": "allies_file_counts",
+      "status": "pass",
+      "details": {
+        "png": 155,
+        "json": 155,
+        "expected_each": 155
+      }
+    },
+    {
+      "name": "enemies_file_counts",
+      "status": "pass",
+      "details": {
+        "png": 24,
+        "json": 24,
+        "expected_each": 24
+      }
+    },
+    {
+      "name": "bosses_file_counts",
+      "status": "pass",
+      "details": {
+        "png": 6,
+        "json": 6,
+        "expected_each": 6
+      }
+    },
+    {
+      "name": "sprite_dimensions",
+      "status": "pass",
+      "details": {
+        "infantry": [
+          192,
+          240
+        ],
+        "cavalry": [
+          256,
+          240
+        ],
+        "bosses": [
+          320,
+          400
+        ],
+        "contract": "4x5 frames per manifest cell size"
+      }
+    },
+    {
+      "name": "phaser_atlases",
+      "status": "pass",
+      "details": "20 exact ordered frame keys; JSON Hash full-cell metadata"
+    },
+    {
+      "name": "binary_rgba_alpha",
+      "status": "pass",
+      "details": "All sprite sheets are RGBA with transparent pixels and alpha limited to 0/255"
+    },
+    {
+      "name": "frame_occupancy",
+      "status": "pass",
+      "details": "All 20 cells in each sheet contain visible pixels"
+    },
+    {
+      "name": "shared_baseline",
+      "status": "pass",
+      "details": "Every frame reaches y=44 (units) or y=74 (bosses)"
+    },
+    {
+      "name": "unique_unit_sprite_hashes",
+      "status": "pass",
+      "details": {
+        "unique": 185,
+        "expected": 185,
+        "duplicates": []
+      }
+    },
+    {
+      "name": "roster_distribution",
+      "status": "pass",
+      "details": {
+        "allies": 155,
+        "by_class": {
+          "warrior": 25,
+          "archer": 25,
+          "spearman": 25,
+          "mage": 25,
+          "cavalry": 25,
+          "duelist": 25,
+          "jester": 5
+        },
+        "main_class_tiers": {
+          "warrior": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          },
+          "archer": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          },
+          "spearman": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          },
+          "mage": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          },
+          "cavalry": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          },
+          "duelist": {
+            "1": 1,
+            "2": 6,
+            "3": 8,
+            "4": 6,
+            "5": 4
+          }
+        },
+        "enemies": 24,
+        "bosses": 6
+      }
+    },
+    {
+      "name": "portrait_dimensions_and_count",
+      "status": "pass",
+      "details": {
+        "count": 161,
+        "expected": 161,
+        "dimensions": "32x32"
+      }
+    },
+    {
+      "name": "slot_icon_dimensions_and_count",
+      "status": "pass",
+      "details": {
+        "count": 14,
+        "expected": 14,
+        "sizes": [
+          "24x24",
+          "32x32"
+        ]
+      }
+    },
+    {
+      "name": "manifest_paths_exist",
+      "status": "pass",
+      "details": {
+        "missing": [],
+        "missing_count": 0
+      }
+    }
+  ],
+  "failures": []
+}

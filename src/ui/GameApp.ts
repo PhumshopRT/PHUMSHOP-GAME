@@ -1,0 +1,1230 @@
+import { SoundEngine } from '../audio/SoundEngine';
+import { CORES_BY_ID } from '../data/cores';
+import { FACTIONS } from '../data/factions';
+import { getRosterCatalog } from '../data/fallbackRoster';
+import { IMPRINTS_BY_ID } from '../data/imprints';
+import { ITEMS_BY_ID } from '../data/items';
+import { META_TREE } from '../data/metaTree';
+import { STAGES, STAGES_BY_ID } from '../data/stages';
+import { resolveSlotIconUrls } from '../game/AssetLoader';
+import { BattleScene } from '../game/BattleScene';
+import { createBattleGame } from '../game/createPhaserGame';
+import {
+  absorbSingleUnit,
+  applyPromotion,
+  computeFactionSynergies,
+  computeUnitStats,
+  holdToAbsorbUnlocked,
+  resolveAwakeningDecision,
+  resolveImprintDecision
+} from '../systems/ArmySystem';
+import { createWaveRuntime, isJudgmentOrBossWave } from '../systems/CombatSim';
+import {
+  buyShopOffer,
+  completeWaveVictory,
+  createNewRun,
+  finishRunDefeat,
+  prepareUnitsForCombat,
+  rerollShop,
+  selectCoreChoice,
+  useInventoryItem
+} from '../systems/RunManager';
+import { loadMetaSave, resetMetaSave, writeMetaSave } from '../systems/SaveSystem';
+import { ALL_SYMBOLS, canSpin, executeSpin, getSpinCost, nudgeColumn } from '../systems/SlotEngine';
+import {
+  ClassId,
+  Difficulty,
+  MetaSaveV1,
+  RosterCatalog,
+  RunState,
+  SlotSymbol,
+  StageId
+} from '../types/game';
+
+type ActiveModal =
+  | 'none'
+  | 'hub'
+  | 'meta'
+  | 'shop'
+  | 'settings'
+  | 'ban'
+  | 'result';
+
+const CLASS_NAMES: Record<ClassId, string> = {
+  warrior: 'Warrior',
+  archer: 'Archer',
+  spearman: 'Spearman',
+  mage: 'Mage',
+  cavalry: 'Cavalry',
+  duelist: 'Duelist',
+  jester: 'Jester'
+};
+
+export class GameApp {
+  private root: HTMLElement;
+  private catalog: RosterCatalog = getRosterCatalog();
+  private sound = new SoundEngine();
+  private meta: MetaSaveV1;
+  private run: RunState | null = null;
+  private scene: BattleScene | null = null;
+  private slotIcons: Record<ClassId, string> = {} as Record<ClassId, string>;
+
+  private selectedStage: StageId = 'open_forest';
+  private selectedDifficulty: Difficulty = 'normal';
+  private activeModal: ActiveModal = 'hub';
+  private isSpinning = false;
+  private toastText = '';
+  private toastTimer: number | null = null;
+  private mountEl: HTMLElement | null = null;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    const loaded = loadMetaSave();
+    this.meta = loaded.save;
+    this.sound.applySettings(this.meta.settings);
+    this.sound.startMusicLoop();
+    if (loaded.recoveredFromBackup) {
+      this.showToast('Recovered save from backup.');
+    }
+  }
+
+  public async start(): Promise<void> {
+    this.slotIcons = await resolveSlotIconUrls(this.catalog);
+    this.run = createNewRun('open_forest', 'normal', this.meta, this.catalog);
+    this.activeModal = 'hub';
+    this.render();
+    this.initPhaser();
+    this.bindGlobalKeys();
+  }
+
+  private initPhaser(): void {
+    const mount = this.root.querySelector<HTMLElement>('#battle-canvas-mount');
+    if (!mount) return;
+    this.mountEl = mount;
+    const { scene } = createBattleGame(mount, {
+      catalog: this.catalog,
+      sound: this.sound,
+      getRun: () => this.run,
+      getMeta: () => this.meta,
+      onSelectUnit: (uid) => {
+        if (!this.run) return;
+        this.run.selectedUnitUid = uid;
+        this.sound.playUiClick();
+        this.render();
+      },
+      onMoveUnit: (uid, x, y) => {
+        if (!this.run) return;
+        const u = this.run.units.find((xUnit) => xUnit.uid === uid);
+        if (u) {
+          u.x = x;
+          u.y = y;
+          u.homeX = x;
+          u.homeY = y;
+        }
+        this.render();
+      },
+      onAbsorbUnit: (recipientUid, donorUid) => {
+        this.performAbsorb(recipientUid, donorUid);
+      },
+      onWaveEnded: (won, failReason) => {
+        this.handleWaveEnded(won, failReason);
+      },
+      onStateTick: () => {
+        this.updateTopAndInspectorFast();
+      }
+    });
+    this.scene = scene;
+  }
+
+  private bindGlobalKeys(): void {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (this.activeModal !== 'none' && this.activeModal !== 'hub') {
+          this.activeModal = 'none';
+          this.render();
+          return;
+        }
+      }
+      if (this.activeModal !== 'none') return;
+      if (!this.run || this.run.phase !== 'prep') return;
+      if (
+        this.run.pendingCoreDraft ||
+        this.run.pendingImprint ||
+        this.run.pendingPromotion ||
+        this.run.pendingAwakening
+      ) {
+        return;
+      }
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        this.handleSpin();
+      } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+        const col = (Number(e.key) - 1) as 0 | 1 | 2;
+        this.handleNudge(col, e.shiftKey ? -1 : 1);
+      } else if (e.code === 'Enter') {
+        e.preventDefault();
+        this.handleStartWave();
+      } else if (e.key.toLowerCase() === 'a') {
+        this.toggleAbsorbMode();
+      } else if (e.key.toLowerCase() === 'l') {
+        this.toggleSelectedLock();
+      } else if (e.key.toLowerCase() === 's') {
+        this.openModal('shop');
+      } else if (e.key.toLowerCase() === 'f') {
+        this.toggleSpeed();
+      }
+    });
+  }
+
+  private showToast(msg: string): void {
+    this.toastText = msg;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastText = '';
+      const el = this.root.querySelector('#toast-banner');
+      if (el) el.remove();
+    }, 2400);
+  }
+
+  private startNewRunFromHub(): void {
+    this.sound.unlock();
+    this.sound.playUiClick();
+    this.run = createNewRun(this.selectedStage, this.selectedDifficulty, this.meta, this.catalog);
+    this.activeModal = 'none';
+    this.scene?.setWaveRuntime(null);
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private handleSpin(): void {
+    if (!this.run || this.isSpinning) return;
+    this.sound.unlock();
+    const check = canSpin(this.run);
+    if (!check.ok) {
+      this.showToast(check.reason ?? 'Cannot spin');
+      return;
+    }
+
+    this.isSpinning = true;
+    this.render();
+
+    const prevCount = this.run.units.length;
+    const outcome = executeSpin(
+      this.run,
+      this.meta,
+      this.catalog,
+      Object.keys(IMPRINTS_BY_ID)
+    );
+
+    if (!outcome) {
+      this.isSpinning = false;
+      this.render();
+      return;
+    }
+
+    // Staggered reel animation ticks
+    for (let col = 0; col < 3; col++) {
+      window.setTimeout(() => this.sound.playReelTick(col), col * 90);
+      window.setTimeout(() => this.sound.playReelStop(col), 220 + col * 110);
+    }
+
+    window.setTimeout(() => {
+      this.isSpinning = false;
+      if (!this.run) return;
+      if (outcome.isJackpot) {
+        this.sound.playJackpot();
+        this.scene?.playJackpotFx();
+        this.showToast('PRISM JACKPOT! 5-Star Prism Unit Summoned!');
+      } else if (outcome.wins.length > 0) {
+        this.sound.playPaylineWin(outcome.wins.length);
+        const added = this.run.units.slice(prevCount);
+        for (const u of added) {
+          this.scene?.playSummonFx(u.x, u.y, false);
+        }
+        if (outcome.autoRerolledByBell) {
+          this.showToast('Twisted Bell rerolled a miss into a win!');
+        }
+      } else if (outcome.autoRerolledByBell) {
+        this.showToast('Twisted Bell triggered a free reroll!');
+      }
+      this.render();
+      this.scene?.syncFromBridge();
+    }, 460);
+  }
+
+  private handleNudge(col: 0 | 1 | 2, dir: -1 | 1): void {
+    if (!this.run || this.isSpinning) return;
+    this.sound.unlock();
+    if (this.run.nudgesLeft <= 0) {
+      this.showToast('No Nudge charges left!');
+      return;
+    }
+    if (this.run.units.length > this.run.commandLimit) {
+      this.showToast('UNIT CAP EXCEEDED: Absorb units first!');
+      return;
+    }
+
+    const prevCount = this.run.units.length;
+    const res = nudgeColumn(
+      this.run,
+      col,
+      dir,
+      this.catalog,
+      Object.keys(IMPRINTS_BY_ID)
+    );
+    if (!res) return;
+
+    this.sound.playNudge();
+    if (res.isJackpot) {
+      this.sound.playJackpot();
+      this.scene?.playJackpotFx();
+      this.showToast('NUDGE JACKPOT! Prism Unit Summoned!');
+    } else if (res.newWins.length > 0) {
+      this.sound.playPaylineWin(res.newWins.length);
+      for (const u of this.run.units.slice(prevCount)) {
+        this.scene?.playSummonFx(u.x, u.y, false);
+      }
+    }
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private performAbsorb(recipientUid: string, donorUid: string): void {
+    if (!this.run || this.run.phase !== 'prep') return;
+    const res = absorbSingleUnit(this.run, recipientUid, donorUid, this.meta, this.catalog);
+    if (!res.ok) {
+      this.showToast(res.reason ?? 'Cannot absorb');
+      return;
+    }
+    const recip = this.run.units.find((u) => u.uid === recipientUid);
+    if (recip) {
+      this.scene?.playAbsorbFx(recip.x, recip.y);
+    }
+    if (res.promoted) {
+      this.sound.playPromote();
+      this.showToast('Unit Promoted!');
+    } else {
+      this.sound.playAbsorb();
+      this.showToast(`Absorbed +${res.gainedLv} LV!`);
+    }
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private handleHoldToAbsorb(): void {
+    if (!this.run || this.run.phase !== 'prep') return;
+    const target =
+      this.run.units.find((u) => u.uid === this.run!.selectedUnitUid) ?? this.run.units[0];
+    if (!target) return;
+    const count = holdToAbsorbUnlocked(this.run, target.uid, this.meta, this.catalog);
+    if (count <= 0) {
+      this.showToast('No unlocked donor units available.');
+      return;
+    }
+    this.sound.playAbsorb();
+    this.scene?.playAbsorbFx(target.x, target.y);
+    this.showToast(`Mass Absorbed ${count} unlocked units into ${this.catalog.alliesById[target.defId]?.name ?? 'Unit'}!`);
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private toggleAbsorbMode(): void {
+    if (!this.run) return;
+    this.sound.playUiClick();
+    this.run.absorbMode = !this.run.absorbMode;
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private toggleSelectedLock(): void {
+    if (!this.run || !this.run.selectedUnitUid) return;
+    const u = this.run.units.find((x) => x.uid === this.run!.selectedUnitUid);
+    if (!u) return;
+    u.locked = !u.locked;
+    this.sound.playUiClick();
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private toggleSpeed(): void {
+    this.meta.settings.battleSpeed = this.meta.settings.battleSpeed === 1 ? 2 : 1;
+    writeMetaSave(this.meta);
+    this.sound.playUiClick();
+    this.render();
+  }
+
+  private handleStartWave(): void {
+    if (!this.run || this.run.phase !== 'prep') return;
+    if (this.run.units.length === 0) {
+      this.showToast('Summon at least 1 unit before combat!');
+      return;
+    }
+    this.sound.unlock();
+    const { isJudgment, isBoss } = isJudgmentOrBossWave(this.run);
+    if (isJudgment || isBoss) {
+      this.sound.playJudgmentHorn();
+    } else {
+      this.sound.playUiClick();
+    }
+    prepareUnitsForCombat(this.run, this.meta, this.catalog);
+    const runtime = createWaveRuntime(this.run, this.catalog);
+    this.scene?.setWaveRuntime(runtime);
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private handleWaveEnded(won: boolean, failReason: string | null): void {
+    if (!this.run) return;
+    if (won) {
+      const reward = completeWaveVictory(this.run, this.meta, this.catalog);
+      writeMetaSave(this.meta);
+      if (reward.campaignWon) {
+        this.sound.playVictory();
+        this.activeModal = 'result';
+      } else {
+        this.sound.playPaylineWin(2);
+        this.showToast(`Wave Cleared! +${reward.goldBonus}g, +${reward.essenceEarned} Essence`);
+      }
+    } else {
+      finishRunDefeat(this.run, this.meta, failReason ?? 'Defeat!');
+      writeMetaSave(this.meta);
+      this.sound.playDefeat();
+      this.activeModal = 'result';
+    }
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private openModal(modal: ActiveModal): void {
+    this.sound.playUiClick();
+    this.activeModal = modal;
+    this.render();
+  }
+
+  private updateTopAndInspectorFast(): void {
+    if (!this.run) return;
+    const goldEl = this.root.querySelector('#top-gold-val');
+    if (goldEl) goldEl.textContent = `${this.run.gold}g`;
+    const livesEl = this.root.querySelector('#top-lives-val');
+    if (livesEl) livesEl.textContent = `${this.run.lives}/${this.run.maxLives}`;
+  }
+
+  private renderPaylineLines(): string {
+    if (!this.run || this.run.lastWins.length === 0) return '';
+    const coords = [
+      [16.6, 16.6],
+      [50, 16.6],
+      [83.3, 16.6],
+      [16.6, 50],
+      [50, 50],
+      [83.3, 50],
+      [16.6, 83.3],
+      [50, 83.3],
+      [83.3, 83.3]
+    ];
+    const lines = this.run.lastWins
+      .map((w) => {
+        const a = coords[w.cells[0]];
+        const b = coords[w.cells[2]];
+        const stroke = this.run!.lastSpinWasJackpot ? '#67e8f9' : '#fde047';
+        return `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke="${stroke}" stroke-width="2.5" stroke-linecap="square" opacity="0.9" />`;
+      })
+      .join('');
+    return `<svg class="payline-svg" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
+  }
+
+  private render(): void {
+    const mountWas = this.mountEl;
+    if (mountWas && mountWas.parentElement) {
+      mountWas.parentElement.removeChild(mountWas);
+    }
+
+    const run = this.run;
+    const stage = STAGES_BY_ID[run?.stageId ?? this.selectedStage] ?? STAGES[0];
+    const overCap = run ? run.units.length > run.commandLimit : false;
+    const waveStatus = run ? isJudgmentOrBossWave(run) : { isJudgment: false, isBoss: false };
+    const spinCheck = run ? canSpin(run) : { ok: false, reason: '' };
+    const spinCost = run ? getSpinCost(run) : 100;
+
+    const winningCellSet = new Set<number>();
+    if (run) {
+      for (const w of run.lastWins) {
+        for (const c of w.cells) winningCellSet.add(c);
+      }
+    }
+
+    const selectedUnit = run?.units.find((u) => u.uid === run.selectedUnitUid) ?? null;
+    const selectedDef = selectedUnit ? this.catalog.alliesById[selectedUnit.defId] : null;
+    const selectedStats =
+      selectedUnit && run ? computeUnitStats(selectedUnit, run, this.meta, this.catalog) : null;
+    const synergies = run ? computeFactionSynergies(run.units, this.catalog) : [];
+
+    const milestoneWaves = [5, 10, 15, 20, 25].filter((w) => w <= (run?.maxWaves ?? 20));
+
+    this.root.innerHTML = `
+      <div class="app-shell">
+        <header class="top-bar">
+          <div class="top-group">
+            <div class="stat-chip">${stage.name} (${(run?.difficulty ?? this.selectedDifficulty).toUpperCase()})</div>
+            <div class="stat-chip">
+              <span>WAVE ${run?.wave ?? 1}/${run?.maxWaves ?? 20}</span>
+              <span class="wave-pips">
+                ${milestoneWaves
+                  .map((mw) => {
+                    const cls = mw === run?.wave ? 'current' : 'judgment';
+                    return `<span class="wave-pip ${cls}" title="Judgment/Boss Wave ${mw}">J${mw}</span>`;
+                  })
+                  .join('')}
+              </span>
+            </div>
+            <div class="stat-chip essence" title="Essence for Shop">ESS: ${run?.essence ?? 0}</div>
+            <div class="stat-chip ${overCap ? 'danger' : ''}" title="Deployed Units / Command Limit">
+              CAP: ${run?.units.length ?? 0}/${run?.commandLimit ?? 5}
+            </div>
+            <div class="stat-chip lives" title="Lives remaining (Judgment failure ends run immediately)">
+              HP: <span id="top-lives-val">${run?.lives ?? 5}/${run?.maxLives ?? 5}</span>
+            </div>
+            <div class="stat-chip gold" title="Gold for Slot Spins">
+              GOLD: <span id="top-gold-val">${run?.gold ?? 0}g</span>
+            </div>
+          </div>
+          <div class="top-group">
+            <button type="button" class="top-btn" data-action="toggle-speed" aria-label="Toggle battle speed">
+              ${this.meta.settings.battleSpeed}X SPD
+            </button>
+            <button type="button" class="top-btn" data-action="open-meta">TREE (${this.meta.originite})</button>
+            <button type="button" class="top-btn" data-action="open-settings">SETTINGS</button>
+            <button type="button" class="top-btn" data-action="open-hub">HUB</button>
+          </div>
+        </header>
+
+        <main class="main-arena">
+          <section class="slot-cabinet ${overCap ? 'over-cap' : ''}" aria-label="Slot Machine Cabinet">
+            <div class="cabinet-header">
+              <span>3x3 SLOT CABINET</span>
+              <span>${run?.lastSpinWasJackpot ? 'PRISM JACKPOT!' : `${run?.lastWins.length ?? 0} LINES`}</span>
+            </div>
+
+            ${
+              overCap
+                ? `<div class="cap-alert" role="alert">UNIT CAP EXCEEDED! Absorb units before spinning.</div>`
+                : ''
+            }
+
+            <div class="slot-machine-stage">
+              <div class="slot-frame ${run?.lastSpinWasJackpot ? 'jackpot' : ''}">
+                <div class="slot-grid">
+                  ${(run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
+                    .map((sym: SlotSymbol, idx: number) => {
+                      const winCls = winningCellSet.has(idx) ? 'winning' : '';
+                      const spinCls = this.isSpinning ? 'spinning' : '';
+                      return `
+                        <div class="slot-cell ${winCls} ${spinCls}" data-col="${idx % 3}">
+                          <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${CLASS_NAMES[sym]}" width="48" height="48" />
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>
+                ${this.renderPaylineLines()}
+              </div>
+              <button
+                type="button"
+                class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
+                data-action="spin"
+                ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
+                aria-label="Pull Slot Lever to Spin (${spinCost}g)"
+                title="Pull Lever (${spinCost}g) [Space]"
+              >
+                <span class="lever-knob"></span>
+                <span class="lever-shaft"></span>
+                <span class="lever-base"></span>
+              </button>
+            </div>
+
+            <div class="slot-controls-col">
+              <div class="nudge-row" aria-label="Reel Nudge Controls">
+                ${[0, 1, 2]
+                  .map(
+                    (col) => `
+                  <button
+                    type="button"
+                    class="nudge-btn"
+                    data-action="nudge"
+                    data-col="${col}"
+                    ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || this.isSpinning ? 'disabled' : ''}
+                    aria-label="Nudge Column ${col + 1}"
+                    title="Nudge Column ${col + 1} (${run?.nudgesLeft ?? 0} left)"
+                  >
+                    <span class="nudge-arrow">&#9660;</span>
+                    <span class="nudge-count">${run?.nudgesLeft ?? 0}</span>
+                  </button>
+                `
+                  )
+                  .join('')}
+              </div>
+
+              <button
+                type="button"
+                class="spin-btn"
+                data-action="spin"
+                ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
+              >
+                ${
+                  this.isSpinning
+                    ? 'SPINNING...'
+                    : spinCheck.ok
+                      ? `SPIN (${spinCost}g) [SPACE]`
+                      : spinCheck.reason
+                }
+              </button>
+
+              <div class="core-meter">
+                <span>CORE</span>
+                <div class="meter-bar" aria-hidden="true">
+                  <div class="meter-fill" style="width:${Math.min(100, ((run?.spinsTowardCore ?? 0) / (run?.coreInterval ?? 4)) * 100)}%"></div>
+                </div>
+                <span>${run?.spinsTowardCore ?? 0}/${run?.coreInterval ?? 4}</span>
+                ${
+                  run?.cores.includes('ban_stamp')
+                    ? `<button type="button" class="top-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>BAN:${run.bannedSymbol ? CLASS_NAMES[run.bannedSymbol].slice(0, 3).toUpperCase() : 'NONE'}</button>`
+                    : ''
+                }
+              </div>
+
+              <div class="cabinet-actions">
+                <button
+                  type="button"
+                  class="start-wave-btn ${waveStatus.isJudgment || waveStatus.isBoss ? 'judgment' : ''}"
+                  data-action="start-wave"
+                  ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''}
+                >
+                  ${
+                    run?.phase === 'combat'
+                      ? 'COMBAT IN PROGRESS...'
+                      : waveStatus.isBoss
+                        ? 'START BOSS WAVE [ENTER]'
+                        : waveStatus.isJudgment
+                          ? 'START JUDGMENT WAVE [ENTER]'
+                          : 'START WAVE [ENTER]'
+                  }
+                </button>
+                <button
+                  type="button"
+                  data-action="open-shop"
+                  ${!run || run.phase !== 'prep' ? 'disabled' : ''}
+                >
+                  SHOP (${run?.essence ?? 0} ESS)
+                </button>
+                <button
+                  type="button"
+                  class="${run?.absorbMode ? 'toggle-active' : ''}"
+                  data-action="toggle-absorb"
+                  ${!run || run.phase !== 'prep' ? 'disabled' : ''}
+                >
+                  ABSORB: ${run?.absorbMode ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="battle-panel" aria-label="2D Battlefield">
+            <div class="battle-header">
+              <div class="wave-banner ${waveStatus.isJudgment || waveStatus.isBoss ? 'judgment' : ''}">
+                ${
+                  waveStatus.isBoss
+                    ? `BOSS CHECKPOINT (Wave ${run?.wave}): Defeat ends run if breached!`
+                    : waveStatus.isJudgment
+                      ? `JUDGMENT WAVE ${run?.wave}: Failure causes immediate Game Over!`
+                      : `Standard Wave ${run?.wave ?? 1}: Hold the left bastion gate.`
+                }
+              </div>
+              <div class="art-status">
+                ${
+                  this.catalog.source === 'codex_manifest'
+                    ? `Sprites: Codex Roster (${this.catalog.allies.length} units)`
+                    : 'Sprites: Pixel Placeholders (Auto-swaps when Codex assets ready)'
+                }
+              </div>
+            </div>
+
+            <div id="battle-canvas-mount" class="canvas-mount"></div>
+
+            <div class="battle-hint">
+              <span>Drag unit to move. Drag onto another unit to ABSORB. Tap unit to inspect.</span>
+              <span>PC Keys: [Space] Spin | [1-3] Nudge | [Enter] Fight | [A] Absorb | [L] Lock</span>
+            </div>
+          </section>
+        </main>
+
+        <section class="bottom-bar" aria-label="Unit Inspector and Synergies">
+          <div class="bottom-card">
+            <div class="card-title">
+              <span>${selectedDef ? `${selectedDef.name} (${selectedDef.tier}* ${selectedDef.grade.toUpperCase()})` : 'NO UNIT SELECTED'}</span>
+              <span>${selectedDef?.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'NO FACTION'}</span>
+            </div>
+            ${
+              selectedUnit && selectedDef && selectedStats
+                ? `
+              <div class="inspector-row">
+                <div style="font-size:11px; line-height:1.45;">
+                  <div>ABSORB LV ${selectedUnit.absorbLv} | PROMO ${selectedUnit.promoXp}/${selectedUnit.promoGoal} | HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp}</div>
+                  <div>ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | RNG ${selectedStats.range} | CRIT ${Math.round(selectedStats.crit * 100)}%</div>
+                  <div>IMPRINTS (${selectedUnit.imprints.length}/${selectedDef.imprint_slots}): ${
+                    selectedUnit.imprints.length > 0
+                      ? selectedUnit.imprints.map((id) => IMPRINTS_BY_ID[id]?.name ?? id).join(', ')
+                      : 'Empty'
+                  }</div>
+                </div>
+                <div class="inspector-actions">
+                  <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
+                    ${selectedUnit.locked ? 'LOCKED [L]' : 'LOCK [L]'}
+                  </button>
+                  <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
+                    ABSORB UNLOCKED
+                  </button>
+                </div>
+              </div>
+            `
+                : `<div style="font-size:11px; color: var(--text-muted);">Tap or spin a unit on the battlefield to inspect stats, lock, or absorb duplicates.</div>`
+            }
+          </div>
+
+          <div class="bottom-card">
+            <div class="card-title">
+              <span>SYNERGIES, CORES & ITEMS</span>
+              <span>${run?.whetstoneActive ? 'WHETSTONE +30% ATK READY' : ''}</span>
+            </div>
+            <div class="chip-list">
+              ${
+                synergies.length > 0
+                  ? synergies
+                      .map((s) => {
+                        const f = FACTIONS[s.faction];
+                        return `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}" title="${f.summary}">${f.name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`;
+                      })
+                      .join('')
+                  : '<span class="synergy-chip">No 2*+ Factions yet</span>'
+              }
+              ${(run?.cores ?? [])
+                .map((cid) => {
+                  const c = CORES_BY_ID[cid];
+                  return `<span class="core-chip" title="${c?.description ?? ''}">CORE: ${c?.name ?? cid}</span>`;
+                })
+                .join('')}
+            </div>
+            <div class="chip-list">
+              ${
+                run && run.items.length > 0
+                  ? run.items
+                      .map((itemId, idx) => {
+                        const item = ITEMS_BY_ID[itemId];
+                        return `<button type="button" class="item-btn" data-action="use-item" data-idx="${idx}" title="${item?.description ?? ''}" ${run.phase !== 'prep' ? 'disabled' : ''}>USE: ${item?.name ?? itemId}</button>`;
+                      })
+                      .join('')
+                  : '<span style="font-size:11px; color:var(--text-muted);">Buy Items & Fate Stones in Shop with Essence.</span>'
+              }
+            </div>
+          </div>
+        </section>
+
+        ${this.renderModals()}
+        ${this.toastText ? `<div id="toast-banner" class="toast-banner">${this.toastText}</div>` : ''}
+      </div>
+    `;
+
+    // Re-attach live Phaser canvas without losing WebGL context
+    const newMount = this.root.querySelector<HTMLElement>('#battle-canvas-mount');
+    if (mountWas && newMount && newMount.parentElement) {
+      newMount.parentElement.replaceChild(mountWas, newMount);
+    }
+
+    this.bindDomEvents();
+  }
+
+  private renderModals(): string {
+    const run = this.run;
+
+    // Priority blocking gameplay choices (Core Draft / Imprint / Promotion / Awakening)
+    if (run?.pendingCoreDraft) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Core Draft">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">CORE DRAFT: CHOOSE 1 OF 3</h2>
+            </div>
+            <div class="choice-grid">
+              ${run.pendingCoreDraft
+                .map(
+                  (c) => `
+                <button type="button" class="choice-card" data-action="pick-core" data-id="${c.id}">
+                  <span class="choice-card-title">${c.name} (${c.category.toUpperCase()})</span>
+                  <span class="choice-card-desc">${c.description}</span>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (run?.pendingPromotion) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Promotion">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">CHOOSE PROMOTION BRANCH</h2>
+            </div>
+            <div class="choice-grid">
+              ${run.pendingPromotion.options
+                .map((optId) => {
+                  const def = this.catalog.alliesById[optId];
+                  const fac = def?.faction ? FACTIONS[def.faction] : null;
+                  return `
+                    <button type="button" class="choice-card" data-action="pick-promo" data-id="${optId}">
+                      <span class="choice-card-title">${def?.name ?? optId}</span>
+                      <span class="choice-card-desc">
+                        ${def?.tier ?? 2}* ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
+                        ${fac ? `(${fac.summary})` : ''}
+                      </span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (run?.pendingImprint) {
+      const imp = IMPRINTS_BY_ID[run.pendingImprint.imprintId];
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Imprint Inherit or Convert">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">IMPRINT FOUND: ${imp?.name ?? run.pendingImprint.imprintId}</h2>
+            </div>
+            <p style="margin:0; font-size:12px;">${imp?.description ?? ''}</p>
+            <div class="choice-grid">
+              <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="graft" ${!run.pendingImprint.canGraft ? 'disabled' : ''}>
+                <span class="choice-card-title">GRAFT IMPRINT</span>
+                <span class="choice-card-desc">${run.pendingImprint.canGraft ? 'Equip this passive trait into an open Imprint slot.' : 'Imprint slots full or duplicate.'}</span>
+              </button>
+              <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="convert">
+                <span class="choice-card-title">CONVERT (+${run.pendingImprint.convertBonusLv} ABSORB LV)</span>
+                <span class="choice-card-desc">Convert into pure Absorb Levels instead.</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (run?.pendingAwakening) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Awakening">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">DORMANT POWER AWAKENING (LV ${run.pendingAwakening.threshold})</h2>
+            </div>
+            <div class="choice-grid">
+              ${run.pendingAwakening.options
+                .map(
+                  (card) => `
+                <button type="button" class="choice-card" data-action="pick-awakening" data-id="${card.id}">
+                  <span class="choice-card-title">${card.name}</span>
+                  <span class="choice-card-desc">${card.description}</span>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'hub') {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Campaign Hub">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h1 class="modal-title" style="font-size:15px;">SLOTBOUND PIXEL: EXPEDITION HUB</h1>
+              <span class="stat-chip gold">ORIGINITE: ${this.meta.originite}</span>
+            </div>
+            <div style="font-size:12px; color:var(--text-muted);">
+              Spin the 3x3 slot machine to summon your army, Absorb duplicates into carries, and survive fatal Judgment & Boss Waves.
+            </div>
+            <div class="choice-grid">
+              ${STAGES.map((st) => {
+                const unlocked = this.meta.unlockedStages.includes(st.id);
+                const selected = this.selectedStage === st.id;
+                const best = this.meta.bestWaveByStage[st.id] ?? 0;
+                return `
+                  <button type="button" class="choice-card ${selected ? 'selected' : ''}" data-action="select-stage" data-id="${st.id}" ${!unlocked ? 'disabled' : ''}>
+                    <span class="choice-card-title">${st.name} ${unlocked ? '' : '(LOCKED)'}</span>
+                    <span class="choice-card-desc">${st.subtitle} | Best Wave: ${best}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+            <div class="top-group">
+              ${(['easy', 'normal', 'hard'] as Difficulty[])
+                .map(
+                  (d) => `
+                <button type="button" class="${this.selectedDifficulty === d ? 'toggle-active' : ''}" data-action="select-diff" data-diff="${d}">
+                  ${d.toUpperCase()}
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+            <div class="top-group" style="justify-content:flex-end;">
+              <button type="button" data-action="open-meta">META TREE (${this.meta.originite} ORIGINITE)</button>
+              <button type="button" data-action="open-settings">SETTINGS</button>
+              ${run && (run.phase === 'prep' || run.phase === 'combat') ? `<button type="button" data-action="close-modal">RESUME RUN</button>` : ''}
+              <button type="button" class="spin-btn" style="min-height:44px; padding:8px 16px;" data-action="start-run">START NEW RUN</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'meta') {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Originite Upgrade Tree">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">ORIGINITE UPGRADE TREE</h2>
+              <div class="top-group">
+                <span class="stat-chip gold">ORIGINITE: ${this.meta.originite}</span>
+                <button type="button" data-action="close-modal">CLOSE</button>
+              </div>
+            </div>
+            <div class="choice-grid">
+              ${META_TREE.map((node) => {
+                const rank = this.meta.upgrades[node.id] ?? 0;
+                const reqOk = !node.requires || (this.meta.upgrades[node.requires] ?? 0) > 0;
+                const maxed = rank >= node.maxRank;
+                const cost = node.cost + rank * 3;
+                const canBuy = reqOk && !maxed && this.meta.originite >= cost;
+                return `
+                  <button type="button" class="choice-card" data-action="buy-meta" data-id="${node.id}" ${!canBuy ? 'disabled' : ''}>
+                    <span class="choice-card-title">${node.name} (${rank}/${node.maxRank})</span>
+                    <span class="choice-card-desc">${node.description}${!reqOk ? ` Requires: ${node.requires}` : ''}</span>
+                    <span style="font-size:11px; color:var(--gold-hi);">${maxed ? 'MAXED' : `COST: ${cost} Originite`}</span>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'shop' && run) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Essence Shop">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">ESSENCE SHOP</h2>
+              <div class="top-group">
+                <span class="stat-chip essence">ESSENCE: ${run.essence}</span>
+                <button type="button" data-action="reroll-shop" ${run.essence < run.shopRerollCost ? 'disabled' : ''}>REROLL (${run.shopRerollCost} ESS)</button>
+                <button type="button" data-action="close-modal">CLOSE</button>
+              </div>
+            </div>
+            <div class="choice-grid">
+              ${run.shopOffers
+                .map((offer) => {
+                  const item = ITEMS_BY_ID[offer.itemId];
+                  const affordable = !offer.purchased && run.essence >= offer.costEssence;
+                  return `
+                    <button type="button" class="choice-card" data-action="buy-offer" data-id="${offer.offerId}" ${!affordable ? 'disabled' : ''}>
+                      <span class="choice-card-title">${item?.name ?? offer.itemId}</span>
+                      <span class="choice-card-desc">${item?.description ?? ''}</span>
+                      <span style="font-size:11px; color:var(--essence);">${offer.purchased ? 'SOLD' : `COST: ${offer.costEssence} ESS`}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'ban' && run) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Ban Stamp">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">BAN STAMP: EXCLUDE 1 SYMBOL</h2>
+              <button type="button" data-action="close-modal">CLOSE</button>
+            </div>
+            <div class="choice-grid">
+              ${ALL_SYMBOLS.filter((s) => s !== 'jester')
+                .map(
+                  (sym) => `
+                <button type="button" class="choice-card ${run.bannedSymbol === sym ? 'selected' : ''}" data-action="set-ban" data-sym="${sym}">
+                  <span class="choice-card-title">${CLASS_NAMES[sym]}</span>
+                  <span class="choice-card-desc">${run.bannedSymbol === sym ? 'CURRENTLY BANNED' : 'Click to ban from slot reels'}</span>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'settings') {
+      const s = this.meta.settings;
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">SETTINGS</h2>
+              <button type="button" data-action="close-modal">CLOSE</button>
+            </div>
+            <div class="settings-row">
+              <label for="rng-master">Master Volume (<span data-setting-val="masterVolume">${Math.round(s.masterVolume * 100)}%</span>)</label>
+              <input id="rng-master" type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" data-setting="masterVolume" />
+            </div>
+            <div class="settings-row">
+              <label for="rng-sfx">SFX Volume (<span data-setting-val="sfxVolume">${Math.round(s.sfxVolume * 100)}%</span>)</label>
+              <input id="rng-sfx" type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" data-setting="sfxVolume" />
+            </div>
+            <div class="settings-row">
+              <label for="rng-music">Music Volume (<span data-setting-val="musicVolume">${Math.round(s.musicVolume * 100)}%</span>)</label>
+              <input id="rng-music" type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" data-setting="musicVolume" />
+            </div>
+            <div class="settings-row">
+              <label for="rng-shake">Camera Shake (<span data-setting-val="shakeStrength">${Math.round(s.shakeStrength * 100)}%</span>)</label>
+              <input id="rng-shake" type="range" min="0" max="1" step="0.05" value="${s.shakeStrength}" data-setting="shakeStrength" />
+            </div>
+            <div class="settings-row">
+              <span>Reduce Screen Flashes</span>
+              <button type="button" data-action="toggle-flash" class="${s.reduceFlash ? 'toggle-active' : ''}">
+                ${s.reduceFlash ? 'ON' : 'OFF'}
+              </button>
+            </div>
+            <div class="settings-row" style="border-top:2px solid var(--panel-light); padding-top:12px;">
+              <span>Reset Local Save Data</span>
+              <button type="button" style="border-color:var(--crimson); background:#7f1d1d;" data-action="reset-save">RESET SAVE</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'result' && run?.runResult) {
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Run Summary">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">${run.runResult.won ? 'VICTORY!' : 'DEFEAT'}</h2>
+            </div>
+            <p style="margin:0; font-size:13px;">${run.runResult.reason}</p>
+            <div class="top-group">
+              <span class="stat-chip">Waves Cleared: ${run.runResult.wavesCleared}/${run.maxWaves}</span>
+              <span class="stat-chip gold">Originite Earned: +${run.runResult.originiteEarned}</span>
+            </div>
+            <div class="top-group" style="justify-content:flex-end;">
+              <button type="button" data-action="open-meta">UPGRADE TREE</button>
+              <button type="button" data-action="open-hub">STAGE HUB</button>
+              <button type="button" class="spin-btn" style="min-height:44px;" data-action="start-run">RETRY STAGE</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
+  }
+
+  private bindDomEvents(): void {
+    this.root.querySelectorAll<HTMLButtonElement>('button[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.action;
+        if (!act) return;
+
+        switch (act) {
+          case 'spin':
+            this.handleSpin();
+            break;
+          case 'nudge':
+            this.handleNudge(Number(btn.dataset.col ?? 0) as 0 | 1 | 2, 1);
+            break;
+          case 'start-wave':
+            this.handleStartWave();
+            break;
+          case 'toggle-absorb':
+            this.toggleAbsorbMode();
+            break;
+          case 'lock-unit':
+            this.toggleSelectedLock();
+            break;
+          case 'hold-absorb':
+            this.handleHoldToAbsorb();
+            break;
+          case 'toggle-speed':
+            this.toggleSpeed();
+            break;
+          case 'open-shop':
+            this.openModal('shop');
+            break;
+          case 'open-meta':
+            this.openModal('meta');
+            break;
+          case 'open-settings':
+            this.openModal('settings');
+            break;
+          case 'open-hub':
+            this.openModal('hub');
+            break;
+          case 'open-ban':
+            this.openModal('ban');
+            break;
+          case 'close-modal':
+            this.sound.playUiClick();
+            this.activeModal = 'none';
+            this.render();
+            break;
+          case 'select-stage':
+            this.sound.playUiClick();
+            this.selectedStage = (btn.dataset.id as StageId) ?? 'open_forest';
+            this.render();
+            break;
+          case 'select-diff':
+            this.sound.playUiClick();
+            this.selectedDifficulty = (btn.dataset.diff as Difficulty) ?? 'normal';
+            this.render();
+            break;
+          case 'start-run':
+            this.startNewRunFromHub();
+            break;
+          case 'buy-offer':
+            if (this.run && btn.dataset.id) {
+              const r = buyShopOffer(this.run, btn.dataset.id, this.meta, this.catalog);
+              this.sound.playCoin();
+              this.showToast(r.message);
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'reroll-shop':
+            if (this.run && rerollShop(this.run)) {
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'use-item':
+            if (this.run) {
+              const idx = Number(btn.dataset.idx ?? -1);
+              const r = useInventoryItem(this.run, idx, this.meta, this.catalog);
+              this.sound.playAbsorb();
+              this.showToast(r.message);
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'pick-core':
+            if (this.run && btn.dataset.id) {
+              selectCoreChoice(this.run, btn.dataset.id, this.meta, this.catalog);
+              this.sound.playPromote();
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'pick-promo':
+            if (this.run?.pendingPromotion && btn.dataset.id) {
+              const u = this.run.units.find((x) => x.uid === this.run!.pendingPromotion!.unitUid);
+              if (u) applyPromotion(u, btn.dataset.id, this.catalog);
+              this.run.pendingPromotion = null;
+              this.sound.playPromote();
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'resolve-imprint':
+            if (this.run && (btn.dataset.mode === 'graft' || btn.dataset.mode === 'convert')) {
+              resolveImprintDecision(this.run, btn.dataset.mode, this.meta, this.catalog);
+              this.sound.playUiClick();
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'pick-awakening':
+            if (this.run && btn.dataset.id) {
+              resolveAwakeningDecision(this.run, btn.dataset.id, this.meta, this.catalog);
+              this.sound.playPromote();
+              this.render();
+              this.scene?.syncFromBridge();
+            }
+            break;
+          case 'set-ban':
+            if (this.run && btn.dataset.sym) {
+              this.run.bannedSymbol = btn.dataset.sym as SlotSymbol;
+              this.sound.playUiClick();
+              this.activeModal = 'none';
+              this.render();
+            }
+            break;
+          case 'buy-meta': {
+            const id = btn.dataset.id;
+            const node = META_TREE.find((n) => n.id === id);
+            if (node) {
+              const rank = this.meta.upgrades[node.id] ?? 0;
+              const cost = node.cost + rank * 3;
+              if (rank < node.maxRank && this.meta.originite >= cost) {
+                this.meta.originite -= cost;
+                this.meta.upgrades[node.id] = rank + 1;
+                writeMetaSave(this.meta);
+                this.sound.playPromote();
+                this.render();
+              }
+            }
+            break;
+          }
+          case 'toggle-flash':
+            this.meta.settings.reduceFlash = !this.meta.settings.reduceFlash;
+            writeMetaSave(this.meta);
+            this.scene?.syncFromBridge();
+            this.render();
+            break;
+          case 'reset-save':
+            this.meta = resetMetaSave();
+            this.sound.applySettings(this.meta.settings);
+            this.showToast('Save data reset.');
+            this.render();
+            break;
+        }
+      });
+    });
+
+    this.root.querySelectorAll<HTMLInputElement>('input[data-setting]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const key = inp.dataset.setting as
+          | 'masterVolume'
+          | 'sfxVolume'
+          | 'musicVolume'
+          | 'shakeStrength';
+        const val = Number(inp.value);
+        this.meta.settings[key] = val;
+        this.sound.applySettings(this.meta.settings);
+        const labelVal = this.root.querySelector(`[data-setting-val="${key}"]`);
+        if (labelVal) labelVal.textContent = `${Math.round(val * 100)}%`;
+        this.scene?.syncFromBridge();
+      });
+      inp.addEventListener('change', () => {
+        writeMetaSave(this.meta);
+      });
+    });
+  }
+}
