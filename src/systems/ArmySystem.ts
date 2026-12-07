@@ -73,9 +73,15 @@ export function computeUnitStats(
   const lvMultAtk = 1 + (unit.absorbLv - 1) * 0.16;
   const lvMultHp = 1 + (unit.absorbLv - 1) * 0.14;
 
-  let atkMult = lvMultAtk + (meta.upgrades['squad_atk'] ?? 0) * 0.08;
-  let hpMult = lvMultHp + (meta.upgrades['squad_hp'] ?? 0) * 0.1;
+  let atkMult = lvMultAtk + (meta.upgrades['squad_atk'] ?? 0) * 0.08 + (run.globalAtkBonusPct ?? 0);
+  let hpMult = lvMultHp + (meta.upgrades['squad_hp'] ?? 0) * 0.1 + (run.globalHpBonusPct ?? 0);
   let atkSpdMult = 1.0;
+
+  const manualLv = run.manuals?.[def.class] ?? 0;
+  if (manualLv > 0) {
+    atkMult += manualLv * 0.1;
+    atkSpdMult += manualLv * 0.08;
+  }
   let rangeBonus = 0;
   let crit = base.crit;
   let critMult = 1.75;

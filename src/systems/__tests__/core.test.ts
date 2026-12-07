@@ -11,11 +11,18 @@ import { IMPRINTS } from '../../data/imprints';
 import {
   absorbSingleUnit,
   computeFactionSynergies,
+  computeUnitStats,
   holdToAbsorbUnlocked,
   resolveImprintDecision
 } from '../ArmySystem';
 import { createWaveRuntime, stepCombatSim } from '../CombatSim';
-import { createNewRun, upgradeSlotLuck } from '../RunManager';
+import {
+  buildShopOffers,
+  buyShopOffer,
+  createNewRun,
+  rerollShop,
+  upgradeSlotLuck
+} from '../RunManager';
 import { createDefaultSave, loadMetaSave, writeMetaSave } from '../SaveSystem';
 import {
   canSpin,
@@ -328,5 +335,47 @@ describe('Slotbound Pixel Core Simulation', () => {
     expect(run.goldenLeverActive).toBe(false);
     expect(outcome!.summonedUnits.length).toBeGreaterThan(0);
     expect(outcome!.summonedUnits[0].tier).toBeGreaterThanOrEqual(3);
+  });
+
+  it('supports 3-slot Skeleton Shop, stacking Class Manuals, Power/Armor boosters, and rerolls', () => {
+    const meta = createDefaultSave();
+    const run = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+    expect(run.shopOffers.length).toBe(3);
+    expect(run.shopRerollCost).toBe(1);
+
+    const mageDef = catalog.allies.find((u) => u.class === 'mage' && u.tier === 1) ?? catalog.allies[0];
+    const mageUnit = createUnitInstance(mageDef.id, catalog, 2, imprintIds, () => 0.5);
+    const warriorUnit = run.units[0];
+    run.units.push(mageUnit);
+
+    const mageBase = computeUnitStats(mageUnit, run, meta, catalog);
+    const warriorBase = computeUnitStats(warriorUnit, run, meta, catalog);
+
+    // Purchase Mage Manual Lv.1 and Lv.2
+    run.essence = 30;
+    run.shopOffers = [
+      { offerId: 'o1', itemId: 'manual_mage', costEssence: 4, purchased: false },
+      { offerId: 'o2', itemId: 'manual_mage', costEssence: 4, purchased: false },
+      { offerId: 'o3', itemId: 'iron_gauntlet', costEssence: 2, purchased: false }
+    ];
+    expect(buyShopOffer(run, 'o1', meta, catalog).ok).toBe(true);
+    expect(buyShopOffer(run, 'o2', meta, catalog).ok).toBe(true);
+    expect(run.manuals.mage).toBe(2);
+
+    const mageAfterManual = computeUnitStats(mageUnit, run, meta, catalog);
+    const warriorAfterManual = computeUnitStats(warriorUnit, run, meta, catalog);
+    expect(mageAfterManual.atk).toBeGreaterThan(mageBase.atk);
+    expect(mageAfterManual.atkSpeed).toBeGreaterThan(mageBase.atkSpeed);
+    expect(warriorAfterManual.atk).toBe(warriorBase.atk);
+
+    // Purchase Power Tonic (+8% global ATK) and verify reroll starts at 1 essence
+    expect(buyShopOffer(run, 'o3', meta, catalog).ok).toBe(true);
+    expect(run.globalAtkBonusPct).toBeCloseTo(0.08, 4);
+    expect(computeUnitStats(warriorUnit, run, meta, catalog).atk).toBeGreaterThan(warriorBase.atk);
+
+    expect(rerollShop(run, () => 0.4)).toBe(true);
+    expect(run.shopOffers.length).toBe(3);
+    expect(run.shopRerollCost).toBe(2);
+    expect(buildShopOffers(() => 0.3).length).toBe(3);
   });
 });

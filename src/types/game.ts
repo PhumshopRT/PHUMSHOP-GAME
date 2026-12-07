@@ -152,11 +152,15 @@ export interface AwakeningCard {
   };
 }
 
+export type RelicSlotColor = 'gold' | 'purple' | 'blue' | 'green' | 'crimson';
+
 export interface CoreDef {
   id: string;
   name: string;
   category: 'slot' | 'economy' | 'combat';
   description: string;
+  icon: string;
+  slotColor: RelicSlotColor;
 }
 
 export interface ItemDef {
@@ -164,7 +168,9 @@ export interface ItemDef {
   name: string;
   costEssence: number;
   description: string;
-  kind: 'consumable' | 'instant';
+  kind: 'consumable' | 'instant' | 'manual';
+  icon: string;
+  manualClass?: ClassId;
 }
 
 export interface FactionDef {
@@ -358,6 +364,9 @@ export interface RunState {
   selectedUnitUid: string | null;
   absorbMode: boolean;
   cores: string[];
+  manuals: Partial<Record<ClassId, number>>;
+  globalAtkBonusPct: number;
+  globalHpBonusPct: number;
   items: string[];
   shopOffers: ActiveShopOffer[];
   shopRerollCost: number;

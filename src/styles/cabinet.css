@@ -153,11 +153,10 @@ input:focus-visible {
   font-weight: 700;
 }
 
-.res-dot {
-  width: 9px;
-  height: 9px;
-  border: 1px solid #17111a;
-  display: inline-block;
+.res-icon-img {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
 }
 
 .res-gold {
@@ -230,10 +229,10 @@ input:focus-visible {
   min-height: 0;
 }
 
-/* LEFT COLUMN: SKULL-TOPPED CABINET + ITEM TRAY */
+/* LEFT COLUMN: SKULL-TOPPED CABINET + 4x2 PIXEL ITEM TRAY */
 .left-column {
-  width: 292px;
-  flex: 0 0 292px;
+  width: 288px;
+  flex: 0 0 288px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -244,7 +243,7 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 4px 8px 5px 8px;
+  padding: 2px 8px 6px 8px;
   background: linear-gradient(180deg, #3c3044 0%, #2a212f 100%);
   border: 3px solid #6c5978;
   box-shadow: inset 3px 3px 0 rgba(255, 255, 255, 0.1), inset -3px -3px 0 #140f17;
@@ -264,60 +263,21 @@ input:focus-visible {
   background: linear-gradient(180deg, #634918 0%, #3d2c0e 100%);
 }
 
-/* Pixel Skull Crown Topper */
-.cabinet-topper {
+/* Pixel Skull Crown Topper Artwork */
+.cabinet-skull-wrap {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px;
-  margin-bottom: -2px;
+  justify-content: center;
+  margin: -3px -4px -2px -4px;
 }
 
-.clamp-ear {
-  width: 24px;
-  height: 10px;
-  background: #8e8699;
-  border: 2px solid #17111a;
+.cabinet-skull-img {
+  width: 256px;
+  height: 54px;
+  display: block;
+  object-fit: contain;
 }
 
-.skull-emblem {
-  width: 40px;
-  height: 22px;
-  background: #aba3b5;
-  border: 2px solid #17111a;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  padding: 3px 6px 6px 6px;
-}
-
-.skull-eye {
-  width: 7px;
-  height: 7px;
-  background: #17111a;
-  display: inline-block;
-}
-
-.slot-cabinet.boss-mode .skull-eye {
-  background: #ef4444;
-  box-shadow: 0 0 6px #ef4444;
-}
-
-.slot-cabinet.fever .skull-emblem {
-  background: #f59e0b;
-}
-
-.skull-teeth {
-  position: absolute;
-  bottom: -1px;
-  left: 9px;
-  width: 20px;
-  height: 5px;
-  background: repeating-linear-gradient(90deg, #d6d0de 0 4px, #17111a 4px 6px);
-}
-
-/* Upper Reel Control Strip (Nudge/Ban + Price + Book) */
+/* Upper Reel Control Strip (Fist Nudge + Price + Book) */
 .cabinet-top-strip {
   display: grid;
   grid-template-columns: 1fr 1.25fr 1fr;
@@ -328,11 +288,12 @@ input:focus-visible {
 .strip-badge,
 .strip-cost,
 .strip-book-btn {
-  min-height: 30px;
-  padding: 3px 6px;
+  min-height: 28px;
+  padding: 2px 6px;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   font-size: 11px;
   background: var(--plum-void);
   border: 2px solid var(--plum-light);
@@ -402,22 +363,23 @@ input:focus-visible {
   box-shadow: inset 0 0 0 2px #14101c;
 }
 
+/* Seamless 3-Column Cylindrical Slot Drum Strips */
 .slot-grid {
   position: relative;
   z-index: 2;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  gap: 0 4px;
   background: #1a1423;
   padding: 3px;
 }
 
 .slot-cell {
-  aspect-ratio: 1 / 0.72;
-  background: linear-gradient(180deg, #b6afa7 0%, #ded9d1 20%, #ebe6de 50%, #dcd7cf 80%, #9b948c 100%);
-  border-left: 2px solid #f7f4ed;
-  border-right: 2px solid #7d756e;
-  border-bottom: 1px solid rgba(55, 45, 65, 0.34);
+  height: 46px;
+  background: linear-gradient(180deg, #bdb6ae 0%, #ded9d1 18%, #efeae2 50%, #ddd8d0 82%, #a29a92 100%);
+  border-left: 3px solid #f7f4ed;
+  border-right: 3px solid #7d756e;
+  border-bottom: 1px solid rgba(55, 45, 65, 0.24);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -528,24 +490,24 @@ input:focus-visible {
 .slot-controls-col {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .nudge-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  gap: 4px;
 }
 
 .nudge-btn {
-  min-height: 44px;
+  min-height: 36px;
+  padding: 2px;
   font-size: 11px;
   border-color: #6b5d78;
   background: #3d3348;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
 }
 
 .nudge-arrow {
@@ -554,15 +516,10 @@ input:focus-visible {
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
-.nudge-count {
-  font-size: 10px;
-  color: var(--gold-hi);
-}
-
 .spin-btn {
   min-height: 44px;
   font-family: var(--font-pixel);
-  font-size: 10px;
+  font-size: 9px;
   background: linear-gradient(180deg, #d97706 0%, #b45309 100%);
   border-color: var(--gold-hi);
   color: #fffbeb;
@@ -592,7 +549,7 @@ input:focus-visible {
 .core-meter {
   background: var(--plum-void);
   border: 2px solid var(--plum-light);
-  padding: 3px 7px;
+  padding: 2px 7px;
   font-size: 10px;
   display: flex;
   align-items: center;
@@ -614,11 +571,12 @@ input:focus-visible {
 
 .cabinet-actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr 1fr;
   gap: 4px;
 }
 
 .cabinet-actions > button {
+  min-height: 44px;
   font-size: 9px;
   padding: 4px 4px;
 }
@@ -630,10 +588,9 @@ input:focus-visible {
 }
 
 .start-wave-btn {
-  grid-column: 1 / -1;
   min-height: 44px;
   font-family: var(--font-pixel);
-  font-size: 10px;
+  font-size: 9px;
   background: #166534;
   border-color: var(--emerald);
 }
@@ -648,43 +605,64 @@ input:focus-visible {
   border-color: var(--gold-hi);
 }
 
-/* ITEM TRAY (Directly under Cabinet like Steam Slotbound) */
+/* 4x2 RECESSED PIXEL ITEM TRAY + SIDE CAP INDICATOR */
 .item-tray {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   background: var(--plum-dark);
   border: 3px solid var(--plum-light);
   box-shadow: inset 0 0 0 2px var(--plum-void);
-  padding: 6px 8px;
+  padding: 6px;
   display: flex;
-  flex-direction: column;
+  align-items: flex-end;
   gap: 6px;
 }
 
-.tray-header {
-  display: flex;
-  justify-content: space-between;
-  font-family: var(--font-pixel);
-  font-size: 9px;
-  color: var(--parchment-mid);
-}
-
-.tray-grid {
-  display: flex;
-  flex-wrap: wrap;
+.item-tray-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 5px;
 }
 
-.tray-empty {
-  font-size: 11px;
-  color: var(--text-muted);
+.item-slot {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--plum-void);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.45);
 }
 
-.item-btn {
-  min-height: 36px;
-  padding: 4px 8px;
-  font-size: 10px;
-  border: 2px solid var(--essence);
-  background: #13253b;
+.item-slot.empty {
+  background: #3d3345;
+  border-color: #57455e;
+}
+
+.item-slot.filled {
+  background: #2c2231;
+  border-color: var(--bevel-hi);
+  box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.14), inset -2px -2px 0 var(--bevel-lo);
+}
+
+.slot-qty {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  color: #fff;
+  text-shadow: 1px 1px 0 #17111a, -1px -1px 0 #17111a;
+}
+
+.tray-side-cap {
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  color: var(--parchment-mid);
+  padding-bottom: 2px;
 }
 
 /* RIGHT AREA: PARCHMENT-FRAMED BATTLEFIELD + SIDE TABS + BOTTOM DOCK */
@@ -782,22 +760,34 @@ input:focus-visible {
   padding: 3px 7px;
 }
 
-.canvas-mount {
+/* STAGE VIEWPORT (BATTLEFIELD <-> INLINE SKELETON SHOP) */
+.stage-viewport-wrap {
+  position: relative;
   flex: 1 1 auto;
-  min-height: 200px;
-  height: clamp(220px, 56dvh, 456px);
-  max-height: 460px;
+  height: clamp(220px, 56dvh, 438px);
+  max-height: 442px;
   width: auto;
   max-width: 100%;
   margin: 0 auto;
   aspect-ratio: 460 / 296;
   background: #1c1438;
   border: 3px solid var(--parchment-ink);
+  overflow: hidden;
+}
+
+.canvas-mount {
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   touch-action: none;
+}
+
+.canvas-mount.stage-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .canvas-mount canvas {
@@ -806,6 +796,111 @@ input:focus-visible {
   touch-action: none;
   max-width: 100%;
   max-height: 100%;
+}
+
+.skeleton-shop-view {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: #241822;
+}
+
+.shop-bg-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  z-index: 1;
+}
+
+.shop-tooltip-card {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  width: min(215px, 44%);
+  min-height: 86px;
+  z-index: 4;
+  background: rgba(34, 26, 38, 0.94);
+  border: 2px solid #8a7596;
+  box-shadow: inset 0 0 0 2px #17111a;
+  padding: 8px 10px;
+  color: var(--text-main);
+}
+
+.shop-tip-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--gold-hi);
+  border-bottom: 1px solid var(--plum-light);
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+}
+
+.shop-tip-body {
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--text-main);
+}
+
+.shop-counter-bar {
+  position: relative;
+  z-index: 4;
+  margin: 0 28px 16px 28px;
+  padding: 8px 10px;
+  background: rgba(34, 26, 38, 0.95);
+  border: 3px solid #6c5978;
+  box-shadow: inset 0 0 0 2px #17111a;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shop-offers-group,
+.shop-utility-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shop-counter-divider {
+  width: 2px;
+  height: 46px;
+  background: var(--plum-light);
+}
+
+.shop-offer-slot {
+  width: 58px;
+  min-height: 56px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  background: #3d3044;
+  border: 2px solid var(--bevel-hi);
+}
+
+.shop-offer-slot.sold {
+  opacity: 0.42;
+}
+
+.shop-offer-slot.util {
+  background: #2c2231;
+}
+
+.shop-cost-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #bae6fd;
 }
 
 .battle-hint {
@@ -829,16 +924,21 @@ input:focus-visible {
 }
 
 .side-tab {
-  min-height: 48px;
-  padding: 6px 4px;
+  min-height: 44px;
+  padding: 4px 4px;
   font-family: var(--font-pixel);
-  font-size: 8px;
+  font-size: 7px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
   border-left: none;
+}
+
+.side-tab.active-tab {
+  border-color: var(--gold-hi);
+  background: #fef3c7;
 }
 
 .side-tab.dark {
@@ -871,7 +971,7 @@ input:focus-visible {
 /* BOTTOM DOCK: CORE SOCKETS + UNIT INSPECTOR */
 .bottom-dock {
   display: grid;
-  grid-template-columns: minmax(250px, 0.95fr) minmax(280px, 1.4fr);
+  grid-template-columns: minmax(304px, 0.95fr) minmax(290px, 1.35fr);
   gap: 8px;
 }
 
@@ -898,10 +998,11 @@ input:focus-visible {
   gap: 4px;
 }
 
-.core-socket {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
+.relic-socket {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
   border: 2px solid var(--plum-void);
   display: flex;
   align-items: center;
@@ -910,27 +1011,49 @@ input:focus-visible {
   font-size: 7px;
 }
 
-.core-socket.empty {
+.relic-socket.empty {
   background: #473d4c;
-  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.35);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.38);
 }
 
-.core-socket.filled.slot {
+.relic-socket.filled.purple {
   background: #6d28d9;
   color: #f5f3ff;
   border-color: #c4b5fd;
 }
 
-.core-socket.filled.economy {
+.relic-socket.filled.gold {
   background: #b45309;
   color: #fef3c7;
   border-color: #fde047;
 }
 
-.core-socket.filled.combat {
+.relic-socket.filled.blue {
+  background: #1d4ed8;
+  color: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.relic-socket.filled.green {
   background: #15803d;
   color: #dcfce7;
   border-color: #86efac;
+}
+
+.relic-socket.filled.crimson {
+  background: #991b1b;
+  color: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.relic-lv {
+  position: absolute;
+  bottom: 1px;
+  right: 2px;
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  color: #fef08a;
+  text-shadow: 1px 1px 0 #17111a;
 }
 
 .syn-mini-row {
@@ -1266,10 +1389,19 @@ input:focus-visible {
     width: 36px;
     height: 36px;
   }
-  .canvas-mount {
+  .stage-viewport-wrap {
     width: 100%;
     height: auto;
     min-height: 220px;
+  }
+  .shop-counter-bar {
+    margin: 0 10px 8px 10px;
+    padding: 5px;
+    gap: 4px;
+  }
+  .shop-offer-slot {
+    width: 48px;
+    min-height: 48px;
   }
   .book-pages {
     grid-template-columns: 1fr;

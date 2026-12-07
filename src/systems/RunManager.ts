@@ -22,9 +22,25 @@ import {
 } from './SlotEngine';
 
 export function buildShopOffers(rng: () => number = Math.random): ActiveShopOffer[] {
-  const shuffled = [...SHOP_ITEMS].sort(() => rng() - 0.5);
-  return shuffled.slice(0, 4).map((item, idx) => ({
-    offerId: `offer_${Date.now()}_${idx}`,
+  const manuals = SHOP_ITEMS.filter((i) => i.kind === 'manual' || i.id === 'iron_gauntlet' || i.id === 'steel_cuirass');
+  const consumables = SHOP_ITEMS.filter((i) => i.kind === 'consumable');
+  const pool = [...SHOP_ITEMS];
+
+  const picked: typeof SHOP_ITEMS = [];
+  const pushUnique = (item: (typeof SHOP_ITEMS)[number] | undefined) => {
+    if (item && !picked.some((p) => p.id === item.id)) picked.push(item);
+  };
+
+  pushUnique(manuals[Math.floor(rng() * manuals.length)]);
+  pushUnique(consumables[Math.floor(rng() * consumables.length)]);
+  const shuffled = [...pool].sort(() => rng() - 0.5);
+  for (const item of shuffled) {
+    if (picked.length >= 3) break;
+    pushUnique(item);
+  }
+
+  return picked.slice(0, 3).map((item, idx) => ({
+    offerId: `offer_${Date.now()}_${idx}_${item.id}`,
     itemId: item.id,
     costEssence: item.costEssence,
     purchased: false
@@ -113,9 +129,12 @@ export function createNewRun(
     selectedUnitUid: starterWarrior.uid,
     absorbMode: false,
     cores: [],
+    manuals: {},
+    globalAtkBonusPct: 0,
+    globalHpBonusPct: 0,
     items: [],
     shopOffers: buildShopOffers(rng),
-    shopRerollCost: 2,
+    shopRerollCost: 1,
     pendingCoreDraft: null,
     pendingImprint: null,
     pendingPromotion: null,
@@ -143,12 +162,30 @@ export function buyShopOffer(
   const item = ITEMS_BY_ID[offer.itemId];
   if (!item) return { ok: false, message: 'Unknown item.' };
 
+  if (item.kind === 'consumable') {
+    const distinctCount = new Set(run.items).size;
+    if (distinctCount >= 8 && !run.items.includes(item.id)) {
+      return { ok: false, message: 'Item bag full (8/8 slots)! Use an item first.' };
+    }
+  }
+
   run.essence -= offer.costEssence;
   offer.purchased = true;
+
+  if (item.kind === 'manual' && item.manualClass) {
+    const nextLv = (run.manuals[item.manualClass] ?? 0) + 1;
+    run.manuals[item.manualClass] = nextLv;
+    refreshArmyStats(run, meta, catalog, true);
+    return { ok: true, message: `${item.name} upgraded to Lv.${nextLv}!` };
+  }
 
   if (item.kind === 'instant') {
     if (item.id === 'command_banner') {
       run.commandLimit += 1;
+    } else if (item.id === 'iron_gauntlet') {
+      run.globalAtkBonusPct += 0.08;
+    } else if (item.id === 'steel_cuirass') {
+      run.globalHpBonusPct += 0.1;
     } else if (item.id === 'heart_tonic') {
       if (run.lives < run.maxLives) run.lives += 1;
       else {
@@ -156,6 +193,7 @@ export function buyShopOffer(
         run.lives += 1;
       }
     }
+    refreshArmyStats(run, meta, catalog, true);
     return { ok: true, message: `Activated ${item.name}!` };
   }
 
@@ -377,7 +415,7 @@ export function completeWaveVictory(
     run.nudgesLeft += 1;
   }
   run.shopOffers = buildShopOffers(rng);
-  run.shopRerollCost = 2;
+  run.shopRerollCost = 1;
   run.phase = 'prep';
   refreshArmyStats(run, meta, catalog, true);
 
