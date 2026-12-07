@@ -207,6 +207,7 @@ export interface UnitInstance {
   animState: 'idle' | 'walk' | 'attack' | 'hit' | 'absorb' | 'skill';
   animTimer: number;
   attackSeq: number;
+  skillSeq: number;
   killCount: number;
 }
 

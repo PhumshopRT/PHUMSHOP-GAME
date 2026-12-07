@@ -42,6 +42,7 @@ interface UnitView {
   lockBadge: Phaser.GameObjects.Text;
   currentAnim: string;
   lastAttackSeq: number;
+  lastSkillSeq: number;
 }
 
 const RARITY_GLOW_HEX: Record<string, number> = {
@@ -85,6 +86,8 @@ export class BattleScene extends Phaser.Scene {
   private bossBarBg!: Phaser.GameObjects.Rectangle;
   private bossBarFill!: Phaser.GameObjects.Rectangle;
   private bossBarText!: Phaser.GameObjects.Text;
+  private ribbonGraphics!: Phaser.GameObjects.Graphics;
+  private ribbonLabels: Phaser.GameObjects.Text[] = [];
 
   private allyViews = new Map<string, UnitView>();
   private enemyViews = new Map<string, EnemyView>();
@@ -137,11 +140,11 @@ export class BattleScene extends Phaser.Scene {
       .setDepth(90)
       .setVisible(false);
 
-    this.bossBarBg = this.add.rectangle(230, 14, 244, 12, 0x14121d, 0.92).setDepth(92).setVisible(false);
+    this.bossBarBg = this.add.rectangle(230, 34, 244, 12, 0x14121d, 0.92).setDepth(92).setVisible(false);
     this.bossBarBg.setStrokeStyle(1, 0xfbbf24);
-    this.bossBarFill = this.add.rectangle(110, 14, 240, 8, 0xef4444).setOrigin(0, 0.5).setDepth(93).setVisible(false);
+    this.bossBarFill = this.add.rectangle(110, 34, 240, 8, 0xef4444).setOrigin(0, 0.5).setDepth(93).setVisible(false);
     this.bossBarText = this.add
-      .text(230, 14, '', {
+      .text(230, 34, '', {
         fontFamily: '"Press Start 2P", monospace',
         fontSize: '7px',
         color: '#fef08a',
@@ -151,6 +154,21 @@ export class BattleScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(94)
       .setVisible(false);
+
+    this.ribbonGraphics = this.add.graphics().setDepth(84);
+    for (let i = 0; i < 5; i++) {
+      const lbl = this.add
+        .text(230 + (i - 2) * 32, 15, '', {
+          fontFamily: '"Press Start 2P", monospace',
+          fontSize: i === 2 ? '9px' : '7px',
+          color: '#e2e8f0',
+          stroke: '#14121d',
+          strokeThickness: 2
+        })
+        .setOrigin(0.5)
+        .setDepth(86);
+      this.ribbonLabels.push(lbl);
+    }
 
     this.waveBannerBg = this.add.rectangle(230, 62, 320, 26, 0x14121d, 0.9).setDepth(95).setVisible(false);
     this.waveBannerBg.setStrokeStyle(2, 0xfbbf24);
@@ -229,9 +247,16 @@ export class BattleScene extends Phaser.Scene {
     if (!this.fx) return;
     this.fx.playFx('level-up', x, y, { scale: 0.52 });
     const view = [...this.allyViews.values()].find(
-      (v) => Math.hypot(v.sprite.x - x, v.sprite.y - y) < 8
+      (v) => Math.hypot(v.sprite.x - x, v.sprite.y - y) < 12
     );
-    if (view) this.feel.popSprite(this, view.sprite);
+    if (view) {
+      const absorbKey = `${view.sprite.texture.key}:absorb`;
+      if (this.anims.exists(absorbKey)) {
+        view.sprite.play({ key: absorbKey, startFrame: 0 }, false);
+        view.currentAnim = absorbKey;
+      }
+      this.feel.popSprite(this, view.sprite);
+    }
     this.feel.triggerTier(this, 'medium');
   }
 
@@ -265,6 +290,54 @@ export class BattleScene extends Phaser.Scene {
     this.reconcileAllies(run);
     this.reconcileEnemies();
     this.drawPrepOverlay(run);
+    this.drawWaveRibbon(run);
+  }
+
+  private drawWaveRibbon(run: RunState): void {
+    if (!this.ribbonGraphics || this.ribbonLabels.length === 0) return;
+    const g = this.ribbonGraphics;
+    g.clear();
+
+    const cx = 230;
+    const cy = 15;
+    // Pointed plum Slotbound wave ribbon banner
+    g.fillStyle(0x1b141d);
+    g.fillRect(cx - 88, cy - 8, 176, 16);
+    g.fillStyle(0x3b2e3f);
+    g.fillRect(cx - 86, cy - 6, 172, 12);
+    // Pointed left/right tails
+    g.fillTriangle(cx - 88, cy - 8, cx - 96, cy, cx - 88, cy + 8);
+    g.fillTriangle(cx + 88, cy - 8, cx + 96, cy, cx + 88, cy + 8);
+
+    // Center white/stone shield crest framing current wave
+    const curIsBoss = run.wave > 0 && run.wave % 10 === 0;
+    const curIsJudg = !curIsBoss && run.wave > 0 && run.wave % 10 === 5;
+    g.fillStyle(0x17111a);
+    g.fillRect(cx - 15, cy - 11, 30, 22);
+    g.fillStyle(curIsBoss ? 0xdc2626 : curIsJudg ? 0xb45309 : 0xebe6de);
+    g.fillRect(cx - 13, cy - 9, 26, 18);
+
+    for (let i = 0; i < 5; i++) {
+      const w = run.wave + (i - 2);
+      const lbl = this.ribbonLabels[i];
+      if (w < 1 || (!run.endlessMode && w > run.maxWaves)) {
+        lbl.setVisible(false);
+        continue;
+      }
+      const isB = w % 10 === 0;
+      const isJ = !isB && w % 10 === 5;
+      lbl.setVisible(true);
+      lbl.setPosition(cx + (i - 2) * 32, cy);
+      if (i === 2) {
+        lbl.setColor(curIsBoss || curIsJudg ? '#fef08a' : '#17111a');
+        lbl.setStroke(curIsBoss || curIsJudg ? '#17111a' : '#ebe6de', 0);
+        lbl.setText(isB ? `B${w}` : String(w));
+      } else {
+        lbl.setColor(isB ? '#fca5a5' : isJ ? '#fde047' : '#cbd5e1');
+        lbl.setStroke('#14121d', 2);
+        lbl.setText(isB ? `B${w}` : isJ ? `J${w}` : String(w));
+      }
+    }
   }
 
   private drawStageBackground(stageId: StageId): void {
@@ -475,7 +548,8 @@ export class BattleScene extends Phaser.Scene {
           badgeText,
           lockBadge,
           currentAnim: '',
-          lastAttackSeq: unit.attackSeq
+          lastAttackSeq: unit.attackSeq,
+          lastSkillSeq: unit.skillSeq
         };
         this.allyViews.set(unit.uid, view);
       }
@@ -524,18 +598,29 @@ export class BattleScene extends Phaser.Scene {
 
         view.sprite.setTint(unit.hitFlashTimer > 0 ? 0xffaaaa : 0xffffff);
 
-        if (unit.attackSeq !== view.lastAttackSeq) {
+        if (unit.skillSeq !== view.lastSkillSeq) {
+          view.lastSkillSeq = unit.skillSeq;
+          view.lastAttackSeq = unit.attackSeq;
+          const skillKey = `${texKey}:skill`;
+          if (this.anims.exists(skillKey)) {
+            view.sprite.play({ key: skillKey, startFrame: 0 }, false);
+            view.currentAnim = skillKey;
+          }
+          this.triggerLungeTween(view.sprite, 1, true);
+        } else if (unit.attackSeq !== view.lastAttackSeq) {
           view.lastAttackSeq = unit.attackSeq;
           const atkKey = `${texKey}:${def.attack_type === 'heal' ? 'skill' : 'attack'}`;
           if (this.anims.exists(atkKey)) {
             view.sprite.play({ key: atkKey, startFrame: 0 }, false);
             view.currentAnim = atkKey;
           }
-          this.triggerLungeTween(view.sprite, 1);
+          this.triggerLungeTween(view.sprite, 1, false);
         } else {
           const desiredAnim = `${texKey}:${unit.animState}`;
-          const lockAttack = view.currentAnim.endsWith(':attack') && view.sprite.anims.isPlaying && unit.animTimer > 0;
-          if (!lockAttack && view.currentAnim !== desiredAnim && this.anims.exists(desiredAnim)) {
+          const lockAction =
+            (view.currentAnim.endsWith(':attack') || view.currentAnim.endsWith(':skill') || view.currentAnim.endsWith(':absorb')) &&
+            view.sprite.anims.isPlaying;
+          if (!lockAction && view.currentAnim !== desiredAnim && this.anims.exists(desiredAnim)) {
             view.sprite.play(desiredAnim);
             view.currentAnim = desiredAnim;
           }
@@ -544,17 +629,17 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
-  private triggerLungeTween(sprite: Phaser.GameObjects.Sprite, dir: 1 | -1): void {
+  private triggerLungeTween(sprite: Phaser.GameObjects.Sprite, dir: 1 | -1, heavy = false): void {
     if (!sprite.active) return;
     this.tweens.killTweensOf(sprite);
     sprite.setScale(1, 1);
     const originX = sprite.x;
     this.tweens.add({
       targets: sprite,
-      x: Math.round(originX + dir * 5),
-      scaleX: 1.15,
-      scaleY: 0.88,
-      duration: 85,
+      x: Math.round(originX + dir * (heavy ? 7 : 5)),
+      scaleX: heavy ? 1.22 : 1.15,
+      scaleY: heavy ? 0.86 : 0.88,
+      duration: heavy ? 110 : 85,
       yoyo: true,
       ease: 'Quad.easeOut',
       onComplete: () => {
@@ -630,7 +715,7 @@ export class BattleScene extends Phaser.Scene {
         this.triggerLungeTween(view.sprite, -1);
       } else {
         const desiredAnim = `${texKey}:${enemy.animState}`;
-        const lockAttack = view.currentAnim.endsWith(':attack') && view.sprite.anims.isPlaying && enemy.animTimer > 0;
+        const lockAttack = view.currentAnim.endsWith(':attack') && view.sprite.anims.isPlaying;
         if (!lockAttack && view.currentAnim !== desiredAnim && this.anims.exists(desiredAnim)) {
           view.sprite.play(desiredAnim);
           view.currentAnim = desiredAnim;

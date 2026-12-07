@@ -190,6 +190,7 @@ export function createUnitInstance(
     animState: 'idle',
     animTimer: 0,
     attackSeq: 0,
+    skillSeq: 0,
     killCount: 0
   };
 }

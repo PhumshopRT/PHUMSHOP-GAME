@@ -78,7 +78,7 @@ def load_cell(filename: str, row: int | None = None, col: int | None = None) -> 
     return im.crop((col * hw, row * hh, (col + 1) * hw, (row + 1) * hh))
 
 
-def extract_cutout(cell: Image.Image, chroma: str, flip_x: bool = False) -> Image.Image:
+def extract_cutout(cell: Image.Image, chroma: str, flip_x: bool = False, min_comp: int = 120) -> Image.Image:
     """Remove solid chroma or pure-black background via border flood-fill + fringe de-spill."""
     rgb = np.array(cell, dtype=np.int16)
     h, w, _ = rgb.shape
@@ -148,7 +148,7 @@ def extract_cutout(cell: Image.Image, chroma: str, flip_x: bool = False) -> Imag
                         if 0 <= ny < h and 0 <= nx < w and alpha[ny, nx] and not fg_vis[ny, nx]:
                             fg_vis[ny, nx] = True
                             cq.append((ny, nx))
-                if len(comp) < 120:
+                if len(comp) < min_comp:
                     for py, px in comp:
                         alpha[py, px] = 0
 
@@ -207,7 +207,13 @@ def extract_cutout(cell: Image.Image, chroma: str, flip_x: bool = False) -> Imag
     return out
 
 
-def crisp_pixel_downsample(cutout: Image.Image, max_w: int, max_h: int, fixed_scale: float | None = None) -> Image.Image:
+def crisp_pixel_downsample(
+    cutout: Image.Image,
+    max_w: int,
+    max_h: int,
+    fixed_scale: float | None = None,
+    min_pixel_comp: int = 4,
+) -> Image.Image:
     """Block-sample high-res cutout cleanly into a sharp pixel-art sprite without halo or gray blur."""
     sw, sh = cutout.size
     scale = fixed_scale if fixed_scale is not None else min(max_w / sw, max_h / sh)
@@ -260,7 +266,7 @@ def crisp_pixel_downsample(cutout: Image.Image, max_w: int, max_h: int, fixed_sc
                         if 0 <= ny < th and 0 <= nx < tw and mask[ny, nx] and not seen[ny, nx]:
                             seen[ny, nx] = True
                             dq.append((ny, nx))
-                if len(comp) < 4:
+                if len(comp) < min_pixel_comp:
                     for cy, cx in comp:
                         out[cy, cx] = (0, 0, 0, 0)
 
@@ -549,22 +555,30 @@ def extract_20frame_grid_cutouts(
     chroma: str = "black",
     row_splits: list[int] | None = None,
     col_splits: list[int] | None = None,
+    per_row_col_splits: list[list[int]] | None = None,
 ) -> list[Image.Image]:
     """Slice a real 4x5 (20-pose) ChatGPT sprite sheet cleanly into 20 locked-scale frames."""
     im = Image.open(path).convert("RGB")
     w, h = im.size
     rs = row_splits or [round(i * h / 5) for i in range(6)]
-    cs = col_splits or [round(i * w / 4) for i in range(5)]
+    default_cs = col_splits or [round(i * w / 4) for i in range(5)]
 
     raw_frames: list[Image.Image] = []
     for r in range(5):
+        cs = per_row_col_splits[r] if per_row_col_splits else default_cs
         for c in range(4):
             cell = im.crop((cs[c], rs[r], cs[c + 1], rs[r + 1]))
-            raw_frames.append(extract_cutout(cell, chroma, flip_x=False))
+            raw_frames.append(extract_cutout(cell, chroma, flip_x=False, min_comp=18))
 
     w0, h0 = raw_frames[0].size
     locked_scale = min(38 / w0, 35 / h0)
-    return [crisp_pixel_downsample(cut, max_w=46, max_h=42, fixed_scale=locked_scale) for cut in raw_frames]
+    out: list[Image.Image] = []
+    for idx, cut in enumerate(raw_frames):
+        # Allow wide glowing skill slash / aura arcs (Row 4/5) to fill 48x46 cleanly without shrinking knight
+        mw = 48 if idx >= 14 else 46
+        mh = 46 if idx >= 14 else 42
+        out.append(crisp_pixel_downsample(cut, max_w=mw, max_h=mh, fixed_scale=locked_scale, min_pixel_comp=1))
+    return out
 
 
 def build_sheet_from_20_frames(
@@ -576,6 +590,7 @@ def build_sheet_from_20_frames(
     rim_rgb: tuple[int, int, int] | None,
     skill_rgb: tuple[int, int, int],
     tint_shift: int = 0,
+    preserve_baked_fx: bool = False,
 ) -> tuple[Image.Image, Image.Image]:
     """Assemble real 20-pose frames with consistent baseline, rarity pixel rim, and portrait frame."""
     sheet = Image.new("RGBA", (fw * 4, fh * 5), (0, 0, 0, 0))
@@ -584,10 +599,10 @@ def build_sheet_from_20_frames(
     for idx, base in enumerate(frames):
         sp = apply_faction_tint(base, faction, variant_shift=tint_shift) if faction else base
         if idx == 12:
-            sp = tint_overlay(sp, (255, 240, 245), 0.48)
+            sp = tint_overlay(sp, (255, 240, 245), 0.38 if preserve_baked_fx else 0.48)
         elif idx == 13:
-            sp = tint_overlay(sp, (255, 240, 245), 0.20)
-        elif idx in (14, 15):
+            sp = tint_overlay(sp, (255, 240, 245), 0.16 if preserve_baked_fx else 0.20)
+        elif idx in (14, 15) and not preserve_baked_fx:
             sp = tint_overlay(sp, (253, 224, 71), 0.25)
 
         rimmed = add_pixel_rim(sp, rim_rgb)
@@ -595,14 +610,15 @@ def build_sheet_from_20_frames(
             portrait_src = rimmed
 
         sw, sh = rimmed.size
-        bx = (fw - sw) // 2
-        by = baseline - sh + 1
+        bx = max(0, (fw - sw) // 2)
+        by = max(0, baseline - sh + 1)
         canvas = Image.new("RGBA", (fw, fh), (0, 0, 0, 0))
         canvas.alpha_composite(rimmed, (bx, by))
-        if idx in (14, 15):
-            draw_sparkles(canvas, (253, 224, 71), 1 if idx == 15 else 0, baseline)
-        elif idx in (16, 17, 18):
-            draw_sparkles(canvas, skill_rgb, idx - 16, baseline)
+        if not preserve_baked_fx:
+            if idx in (14, 15):
+                draw_sparkles(canvas, (253, 224, 71), 1 if idx == 15 else 0, baseline)
+            elif idx in (16, 17, 18):
+                draw_sparkles(canvas, skill_rgb, idx - 16, baseline)
         sheet.alpha_composite(canvas, ((idx % 4) * fw, (idx // 4) * fh))
 
     return sheet, portrait_src
@@ -900,8 +916,14 @@ def main() -> None:
         extract_20frame_grid_cutouts(
             royal_sheet_path,
             chroma="black",
-            row_splits=[0, 208, 411, 602, 788, 1024],
-            col_splits=[0, 211, 412, 637, 819],
+            row_splits=[0, 204, 400, 600, 786, 1024],
+            per_row_col_splits=[
+                [0, 190, 395, 610, 819],
+                [0, 190, 395, 610, 819],
+                [0, 191, 399, 645, 819],
+                [0, 190, 395, 610, 819],
+                [0, 190, 418, 633, 819],
+            ],
         )
         if royal_sheet_path.is_file()
         else None
@@ -1030,6 +1052,7 @@ def main() -> None:
                 rim_rgb,
                 CLASS_SKILL_RGB[cls],
                 tint_shift=(idx % 3) - 1,
+                preserve_baked_fx=True,
             )
             rimmed = portrait_src
         else:

@@ -43,12 +43,12 @@ export const PIXELFX_MAP: Record<string, PixelFxEntry> = Object.fromEntries(
 );
 
 const ROW_RANGES: Array<{ state: string; start: number; end: number; fps: number; repeat: number }> = [
-  { state: 'idle', start: 0, end: 3, fps: 6, repeat: -1 },
-  { state: 'walk', start: 4, end: 7, fps: 9, repeat: -1 },
-  { state: 'attack', start: 8, end: 11, fps: 14, repeat: 0 },
-  { state: 'hit', start: 12, end: 13, fps: 12, repeat: 0 },
-  { state: 'absorb', start: 14, end: 15, fps: 10, repeat: 0 },
-  { state: 'skill', start: 16, end: 19, fps: 12, repeat: 0 }
+  { state: 'idle', start: 0, end: 3, fps: 5, repeat: -1 },
+  { state: 'walk', start: 4, end: 7, fps: 8, repeat: -1 },
+  { state: 'attack', start: 8, end: 11, fps: 12, repeat: 0 },
+  { state: 'hit', start: 12, end: 13, fps: 10, repeat: 0 },
+  { state: 'absorb', start: 14, end: 15, fps: 8, repeat: 0 },
+  { state: 'skill', start: 16, end: 19, fps: 10, repeat: 0 }
 ];
 
 export function preloadAllPixelFx(scene: Phaser.Scene): void {
@@ -127,12 +127,12 @@ export function preloadCodexAtlasesIfPresent(scene: Phaser.Scene, catalog: Roste
 export function ensureUnitTexturesAndAnims(scene: Phaser.Scene, catalog: RosterCatalog): void {
   const registerAnimsForAtlasOrSheet = (key: string, isAtlas: boolean) => {
     const rowPrefixes: Array<{ state: string; frames: string[]; fps: number; repeat: number }> = [
-      { state: 'idle', frames: ['idle_0', 'idle_1', 'idle_2', 'idle_3'], fps: 6, repeat: -1 },
-      { state: 'walk', frames: ['walk_0', 'walk_1', 'walk_2', 'walk_3'], fps: 9, repeat: -1 },
-      { state: 'attack', frames: ['attack_0', 'attack_1', 'attack_2', 'attack_3'], fps: 14, repeat: 0 },
-      { state: 'hit', frames: ['hit_0', 'hit_1'], fps: 12, repeat: 0 },
-      { state: 'absorb', frames: ['absorb_0', 'absorb_1'], fps: 10, repeat: 0 },
-      { state: 'skill', frames: ['skill_0', 'skill_1', 'skill_2', 'skill_3'], fps: 12, repeat: 0 }
+      { state: 'idle', frames: ['idle_0', 'idle_1', 'idle_2', 'idle_3'], fps: 5, repeat: -1 },
+      { state: 'walk', frames: ['walk_0', 'walk_1', 'walk_2', 'walk_3'], fps: 8, repeat: -1 },
+      { state: 'attack', frames: ['attack_0', 'attack_1', 'attack_2', 'attack_3'], fps: 12, repeat: 0 },
+      { state: 'hit', frames: ['hit_0', 'hit_1'], fps: 10, repeat: 0 },
+      { state: 'absorb', frames: ['absorb_0', 'absorb_1'], fps: 8, repeat: 0 },
+      { state: 'skill', frames: ['skill_0', 'skill_1', 'skill_2', 'skill_3'], fps: 10, repeat: 0 }
     ];
 
     if (isAtlas) {

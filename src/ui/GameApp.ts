@@ -48,6 +48,8 @@ type ActiveModal =
   | 'shop'
   | 'settings'
   | 'ban'
+  | 'book'
+  | 'synergy'
   | 'result';
 
 const CLASS_NAMES: Record<ClassId, string> = {
@@ -579,14 +581,38 @@ export class GameApp {
     const capWave = run?.endlessMode ? Math.max(run.maxWaves, Math.ceil(run.wave / 10) * 10) : (run?.maxWaves ?? 20);
     const milestoneWaves: number[] = [];
     for (let w = 5; w <= capWave; w += 5) milestoneWaves.push(w);
+    const stageNum = STAGES.findIndex((s) => s.id === stage.id) + 1;
+    const isFever = Boolean(run?.lastSpinWasJackpot);
+    const isDangerWave = waveStatus.isBoss || waveStatus.isJudgment;
 
     this.root.innerHTML = `
       <div class="app-shell">
         <header class="top-bar">
           <div class="top-group">
-            <div class="stat-chip">${stage.name} (${(run?.difficulty ?? this.selectedDifficulty).toUpperCase()})</div>
-            <div class="stat-chip">
-              <span>${run?.endlessMode ? `ENDLESS W${run.wave}` : `WAVE ${run?.wave ?? 1}/${run?.maxWaves ?? 20}`}</span>
+            <div class="stage-scroll" title="${stage.name} (${(run?.difficulty ?? this.selectedDifficulty).toUpperCase()})">
+              <span class="stage-num">S${stageNum}</span>
+              <span class="stage-name">${stage.name}</span>
+            </div>
+            <div class="resource-pill">
+              <span class="res-item res-gold" title="Gold for Slot Spins">
+                <span class="res-dot" style="background:#fde047;"></span>
+                <span id="top-gold-val">${run?.gold ?? 0}g</span>
+              </span>
+              <span class="res-item res-lives" title="Lives remaining (Judgment/Boss failure ends run)">
+                <span class="res-icon">&#9829;</span>
+                <span id="top-lives-val">${run?.lives ?? 5}/${run?.maxLives ?? 5}</span>
+              </span>
+              <span class="res-item ${overCap ? 'danger' : ''}" title="Deployed Units / Command Limit">
+                <span class="res-icon">&#9817;</span>
+                <span>${run?.units.length ?? 0}/${run?.commandLimit ?? 5}</span>
+              </span>
+              <span class="res-item res-ess" title="Essence Crystals for Shop">
+                <span class="res-icon">&#9670;</span>
+                <span>${run?.essence ?? 0}</span>
+              </span>
+              <span class="res-item" title="Wave Progress">
+                <span>${run?.endlessMode ? `ENDLESS W${run.wave}` : `W${run?.wave ?? 1}/${run?.maxWaves ?? 20}`}</span>
+              </span>
               <span class="wave-pips">
                 ${milestoneWaves
                   .map((mw) => {
@@ -599,261 +625,294 @@ export class GameApp {
                   .join('')}
               </span>
             </div>
-            <div class="stat-chip essence" title="Essence for Shop">ESS: ${run?.essence ?? 0}</div>
-            <div class="stat-chip ${overCap ? 'danger' : ''}" title="Deployed Units / Command Limit">
-              CAP: ${run?.units.length ?? 0}/${run?.commandLimit ?? 5}
-            </div>
-            <div class="stat-chip lives" title="Lives remaining (Judgment failure ends run immediately)">
-              HP: <span id="top-lives-val">${run?.lives ?? 5}/${run?.maxLives ?? 5}</span>
-            </div>
-            <div class="stat-chip gold" title="Gold for Slot Spins">
-              GOLD: <span id="top-gold-val">${run?.gold ?? 0}g</span>
-            </div>
           </div>
           <div class="top-group">
             <button type="button" class="top-btn ${run?.autoWave ? 'toggle-active' : ''}" data-action="toggle-auto" aria-label="Toggle auto wave start">
               AUTO: ${run?.autoWave ? 'ON' : 'OFF'}
             </button>
             <button type="button" class="top-btn" data-action="toggle-speed" aria-label="Toggle battle speed">
-              ${this.meta.settings.battleSpeed}X SPD
+              ${this.meta.settings.battleSpeed}X
             </button>
-            <button type="button" class="top-btn" data-action="open-meta">TREE (${this.meta.originite})</button>
-            <button type="button" class="top-btn" data-action="open-settings">SETTINGS</button>
+            <button type="button" class="top-btn" data-action="open-settings">SET</button>
             <button type="button" class="top-btn" data-action="open-hub">HUB</button>
           </div>
         </header>
 
         <main class="main-arena">
-          <section class="slot-cabinet ${overCap ? 'over-cap' : ''}" aria-label="Slot Machine Cabinet">
-            <div class="cabinet-header">
-              <span>3x3 SLOT CABINET</span>
-              <span>${run?.lastSpinWasJackpot ? 'PRISM JACKPOT!' : `${run?.lastWins.length ?? 0} LINES`}</span>
-            </div>
-
-            ${
-              overCap
-                ? `<div class="cap-alert" role="alert">UNIT CAP EXCEEDED! Absorb units before spinning.</div>`
-                : ''
-            }
-
-            <div class="slot-machine-stage">
-              <div class="slot-frame ${run?.lastSpinWasJackpot ? 'jackpot' : ''}">
-                <div class="slot-grid">
-                  ${(this.displayGrid ?? run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
-                    .map((sym: SlotSymbol, idx: number) => {
-                      const col = idx % 3;
-                      const winCls = winningCellSet.has(idx) ? 'winning' : '';
-                      const spinCls = this.spinningCols[col] ? 'rolling' : '';
-                      const landCls = this.landedCols[col] ? 'landed' : '';
-                      return `
-                        <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
-                          <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${CLASS_NAMES[sym]}" width="48" height="48" />
-                        </div>
-                      `;
-                    })
-                    .join('')}
+          <div class="left-column">
+            <section class="slot-cabinet ${overCap ? 'over-cap' : ''} ${isFever ? 'fever' : ''} ${isDangerWave ? 'boss-mode' : ''}" aria-label="Slot Machine Cabinet">
+              <div class="cabinet-topper" aria-hidden="true">
+                <span class="clamp-ear"></span>
+                <div class="skull-emblem">
+                  <span class="skull-eye left"></span>
+                  <span class="skull-eye right"></span>
+                  <span class="skull-teeth"></span>
                 </div>
-                ${this.renderPaylineLines()}
-              </div>
-              <button
-                type="button"
-                class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
-                data-action="spin"
-                ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
-                aria-label="Pull Slot Lever to Spin (${spinCost}g)"
-                title="Pull Lever (${spinCost}g) [Space]"
-              >
-                <span class="lever-knob"></span>
-                <span class="lever-shaft"></span>
-                <span class="lever-base"></span>
-              </button>
-            </div>
-
-            <div class="slot-controls-col">
-              <div class="nudge-row" aria-label="Reel Nudge Controls">
-                ${[0, 1, 2]
-                  .map(
-                    (col) => `
-                  <button
-                    type="button"
-                    class="nudge-btn"
-                    data-action="nudge"
-                    data-col="${col}"
-                    ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || this.isSpinning ? 'disabled' : ''}
-                    aria-label="Nudge Column ${col + 1}"
-                    title="Nudge Column ${col + 1} (${run?.nudgesLeft ?? 0} left)"
-                  >
-                    <span class="nudge-arrow">&#9660;</span>
-                    <span class="nudge-count">${run?.nudgesLeft ?? 0}</span>
-                  </button>
-                `
-                  )
-                  .join('')}
+                <span class="clamp-ear"></span>
               </div>
 
-              <button
-                type="button"
-                class="spin-btn"
-                data-action="spin"
-                ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
-              >
-                ${
-                  this.isSpinning
-                    ? 'SPINNING...'
-                    : spinCheck.ok
-                      ? `SPIN (${spinCost}g) [SPACE]`
-                      : spinCheck.reason
-                }
-              </button>
-
-              <div class="core-meter">
-                <span>CORE</span>
-                <div class="meter-bar" aria-hidden="true">
-                  <div class="meter-fill" style="width:${Math.min(100, ((run?.spinsTowardCore ?? 0) / (run?.coreInterval ?? 4)) * 100)}%"></div>
-                </div>
-                <span>${run?.spinsTowardCore ?? 0}/${run?.coreInterval ?? 4}</span>
+              <div class="cabinet-top-strip">
                 ${
                   run?.cores.includes('ban_stamp')
-                    ? `<button type="button" class="top-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>BAN:${run.bannedSymbol ? CLASS_NAMES[run.bannedSymbol].slice(0, 3).toUpperCase() : 'NONE'}</button>`
-                    : ''
+                    ? `<button type="button" class="strip-badge ban-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>BAN:${run.bannedSymbol ? CLASS_NAMES[run.bannedSymbol].slice(0, 3).toUpperCase() : 'NO'}</button>`
+                    : `<div class="strip-badge" title="Nudge charges left">N:${run?.nudgesLeft ?? 0}</div>`
                 }
+                <div class="strip-cost" title="Next Spin Cost">${overCap ? 'OVER CAP' : isFever ? 'GOLD!' : `${spinCost}g`}</div>
+                <button type="button" class="strip-book-btn" data-action="open-book" title="Open Class Book & Paytable">BOOK</button>
               </div>
 
-              <div class="cabinet-actions">
+              ${
+                overCap
+                  ? `<div class="cap-alert" role="alert">CAP EXCEEDED! Absorb units first.</div>`
+                  : ''
+              }
+
+              <div class="slot-machine-stage">
+                <div class="slot-frame ${isFever ? 'jackpot' : ''}">
+                  <div class="slot-grid">
+                    ${(this.displayGrid ?? run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
+                      .map((sym: SlotSymbol, idx: number) => {
+                        const col = idx % 3;
+                        const winCls = winningCellSet.has(idx) ? 'winning' : '';
+                        const spinCls = this.spinningCols[col] ? 'rolling' : '';
+                        const landCls = this.landedCols[col] ? 'landed' : '';
+                        return `
+                          <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
+                            <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${CLASS_NAMES[sym]}" width="48" height="48" />
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                  ${this.renderPaylineLines()}
+                </div>
                 <button
                   type="button"
-                  class="start-wave-btn ${waveStatus.isJudgment || waveStatus.isBoss ? 'judgment' : ''}"
-                  data-action="start-wave"
-                  ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''}
+                  class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
+                  data-action="spin"
+                  ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
+                  aria-label="Pull Slot Lever to Spin (${spinCost}g)"
+                  title="Pull Lever (${spinCost}g) [Space]"
+                >
+                  <span class="lever-knob"></span>
+                  <span class="lever-shaft"></span>
+                  <span class="lever-base"></span>
+                </button>
+              </div>
+
+              <div class="slot-controls-col">
+                <div class="nudge-row" aria-label="Reel Nudge Controls">
+                  ${[0, 1, 2]
+                    .map(
+                      (col) => `
+                    <button
+                      type="button"
+                      class="nudge-btn"
+                      data-action="nudge"
+                      data-col="${col}"
+                      ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || this.isSpinning ? 'disabled' : ''}
+                      aria-label="Nudge Column ${col + 1}"
+                      title="Nudge Column ${col + 1} (${run?.nudgesLeft ?? 0} left)"
+                    >
+                      <span class="nudge-arrow">&#9660;</span>
+                      <span class="nudge-count">${run?.nudgesLeft ?? 0}</span>
+                    </button>
+                  `
+                    )
+                    .join('')}
+                </div>
+
+                <button
+                  type="button"
+                  class="spin-btn"
+                  data-action="spin"
+                  ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
                 >
                   ${
-                    run?.phase === 'combat'
-                      ? 'COMBAT IN PROGRESS...'
-                      : waveStatus.isBoss
-                        ? 'START BOSS WAVE [ENTER]'
-                        : waveStatus.isJudgment
-                          ? 'START JUDGMENT WAVE [ENTER]'
-                          : 'START WAVE [ENTER]'
+                    this.isSpinning
+                      ? 'SPINNING...'
+                      : spinCheck.ok
+                        ? `SPIN (${spinCost}g) [SPACE]`
+                        : spinCheck.reason
                   }
                 </button>
-                <button
-                  type="button"
-                  data-action="open-shop"
-                  ${!run || run.phase !== 'prep' ? 'disabled' : ''}
-                >
-                  SHOP (${run?.essence ?? 0} ESS)
-                </button>
-                <button
-                  type="button"
-                  class="${run?.absorbMode ? 'toggle-active' : ''}"
-                  data-action="toggle-absorb"
-                  ${!run || run.phase !== 'prep' ? 'disabled' : ''}
-                >
-                  ABSORB: ${run?.absorbMode ? 'ON' : 'OFF'}
-                </button>
-              </div>
-            </div>
-          </section>
 
-          <section class="battle-panel" aria-label="2D Battlefield">
-            <div class="battle-header">
-              <div class="wave-banner ${waveStatus.isJudgment || waveStatus.isBoss ? 'judgment' : ''}">
+                <div class="core-meter" title="Spins until next Core Draft">
+                  <span>CORE</span>
+                  <div class="meter-bar" aria-hidden="true">
+                    <div class="meter-fill" style="width:${Math.min(100, ((run?.spinsTowardCore ?? 0) / (run?.coreInterval ?? 4)) * 100)}%"></div>
+                  </div>
+                  <span>${run?.spinsTowardCore ?? 0}/${run?.coreInterval ?? 4}</span>
+                </div>
+
+                <div class="cabinet-actions">
+                  <button
+                    type="button"
+                    class="start-wave-btn ${isDangerWave ? 'judgment' : ''}"
+                    data-action="start-wave"
+                    ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''}
+                  >
+                    ${
+                      run?.phase === 'combat'
+                        ? 'COMBAT IN PROGRESS...'
+                        : waveStatus.isBoss
+                          ? 'START BOSS WAVE [ENTER]'
+                          : waveStatus.isJudgment
+                            ? 'START JUDGMENT WAVE [ENTER]'
+                            : 'START WAVE [ENTER]'
+                    }
+                  </button>
+                  <button
+                    type="button"
+                    data-action="open-shop"
+                    ${!run || run.phase !== 'prep' ? 'disabled' : ''}
+                  >
+                    SHOP (${run?.essence ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    class="${run?.absorbMode ? 'toggle-active' : ''}"
+                    data-action="toggle-absorb"
+                    ${!run || run.phase !== 'prep' ? 'disabled' : ''}
+                  >
+                    ABSORB:${run?.absorbMode ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section class="item-tray" aria-label="Items Tray">
+              <div class="tray-header">
+                <span>ITEMS</span>
+                <span>${run?.items.length ?? 0}/8</span>
+              </div>
+              <div class="tray-grid">
                 ${
-                  waveStatus.isBoss
-                    ? `BOSS CHECKPOINT (Wave ${run?.wave}): Defeat ends run if breached!`
-                    : waveStatus.isJudgment
-                      ? `JUDGMENT WAVE ${run?.wave}: Massive horde rush! Zero tolerance!`
-                      : `Standard Wave ${run?.wave ?? 1}: Hold the left bastion gate.`
+                  run && run.items.length > 0
+                    ? run.items
+                        .map((itemId, idx) => {
+                          const item = ITEMS_BY_ID[itemId];
+                          return `<button type="button" class="item-btn" data-action="use-item" data-idx="${idx}" title="${item?.description ?? ''}" ${run.phase !== 'prep' ? 'disabled' : ''}>${item?.name ?? itemId}</button>`;
+                        })
+                        .join('')
+                    : `<span class="tray-empty">Buy Items &amp; Fate Stones in Shop</span>`
                 }
               </div>
-              <div class="art-status" id="combat-wave-status">
-                ${
-                  run?.phase === 'combat'
-                    ? 'ENGAGING WAVE...'
-                    : `Next Checkpoint: Wave ${Math.ceil(((run?.wave ?? 1)) / 5) * 5}`
-                }
+            </section>
+          </div>
+
+          <section class="right-stage-area" aria-label="2D Battlefield and Controls">
+            <div class="battle-stage-row">
+              <div class="parchment-bezel">
+                <div class="battle-header">
+                  <div class="wave-banner ${isDangerWave ? 'judgment' : ''}">
+                    ${
+                      waveStatus.isBoss
+                        ? `BOSS WAVE ${run?.wave}: Breach ends run!`
+                        : waveStatus.isJudgment
+                          ? `JUDGMENT W${run?.wave}: Massive horde rush!`
+                          : `Wave ${run?.wave ?? 1}: Hold the left gate`
+                    }
+                  </div>
+                  <div class="art-status" id="combat-wave-status">
+                    ${
+                      run?.phase === 'combat'
+                        ? 'ENGAGING WAVE...'
+                        : `Next Check: W${Math.ceil((run?.wave ?? 1) / 5) * 5}`
+                    }
+                  </div>
+                </div>
+
+                <div id="battle-canvas-mount" class="canvas-mount"></div>
+
+                <div class="battle-hint">
+                  <span>Drag to move / drop onto unit to ABSORB.</span>
+                  <span>[Space] Spin | [1-3] Nudge | [Enter] Fight</span>
+                </div>
               </div>
+
+              <nav class="side-tabs" aria-label="Slotbound Quick Tabs">
+                <button type="button" class="side-tab dark" data-action="open-synergy" title="Army Faction Synergies">
+                  <span>&lsaquo;</span>
+                  <span>SYN</span>
+                </button>
+                <button type="button" class="side-tab dark" data-action="open-meta" title="Originite Upgrade Tree">
+                  <span>&lsaquo;</span>
+                  <span>TREE</span>
+                </button>
+                <button type="button" class="side-tab cream" data-action="open-hub" title="Campaign Stage Hub">
+                  <span>STAGE</span>
+                </button>
+                <button type="button" class="side-tab cream" data-action="open-shop" ${!run || run.phase !== 'prep' ? 'disabled' : ''} title="Essence Shop">
+                  <span>SHOP</span>
+                </button>
+                <button type="button" class="side-tab cream fight ${isDangerWave ? 'danger' : ''}" data-action="start-wave" ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''} title="Start Wave [Enter]">
+                  <span>FIGHT</span>
+                </button>
+              </nav>
             </div>
 
-            <div id="battle-canvas-mount" class="canvas-mount"></div>
+            <div class="bottom-dock">
+              <div class="core-sockets" aria-label="Active Cores">
+                <div class="dock-label">CORES (${run?.cores.length ?? 0}/6)</div>
+                <div class="sockets-row">
+                  ${Array.from({ length: 6 }, (_, i) => {
+                    const cid = run?.cores[i];
+                    if (!cid) return `<div class="core-socket empty" title="Empty Core Socket"></div>`;
+                    const c = CORES_BY_ID[cid];
+                    const cat = c?.category ?? 'slot';
+                    return `<div class="core-socket filled ${cat}" title="${c?.name}: ${c?.description ?? ''}">${(c?.name ?? cid).slice(0, 4).toUpperCase()}</div>`;
+                  }).join('')}
+                </div>
+                <div class="syn-mini-row">
+                  ${
+                    synergies.length > 0
+                      ? synergies
+                          .slice(0, 3)
+                          .map((s) => `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}">${FACTIONS[s.faction].name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`)
+                          .join('')
+                      : `<span class="synergy-chip">No 2*+ Faction Synergy yet</span>`
+                  }
+                </div>
+              </div>
 
-            <div class="battle-hint">
-              <span>Drag unit to move. Drag onto another unit to ABSORB. Tap unit to inspect.</span>
-              <span>PC Keys: [Space] Spin | [1-3] Nudge | [Enter] Fight | [A] Absorb | [L] Lock</span>
+              <div class="unit-inspector" aria-label="Selected Unit Inspector">
+                ${
+                  selectedUnit && selectedDef && selectedStats
+                    ? `
+                  <div class="inspector-head">
+                    <img class="pixel-img portrait-frame" src="./${selectedDef.assets.portrait}" alt="${selectedDef.name}" width="32" height="32" />
+                    <div class="inspector-meta">
+                      <div class="card-title">
+                        <span>${selectedDef.name} (${selectedDef.tier}* ${selectedDef.grade.toUpperCase()})</span>
+                        <span>${selectedDef.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'WILDCARD'}</span>
+                      </div>
+                      <div class="inspector-stats">
+                        <span>LV ${selectedUnit.absorbLv} | PROMO ${selectedUnit.promoXp}/${selectedUnit.promoGoal}</span>
+                        <span>HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} | ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | RNG ${selectedStats.range}</span>
+                        <span>IMPRINTS: ${
+                          selectedUnit.imprints.length > 0
+                            ? selectedUnit.imprints.map((id) => IMPRINTS_BY_ID[id]?.name ?? id).join(', ')
+                            : 'None'
+                        }</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="inspector-actions">
+                    <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
+                      ${selectedUnit.locked ? 'LOCKED [L]' : 'LOCK [L]'}
+                    </button>
+                    <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
+                      ABSORB ALL
+                    </button>
+                  </div>
+                `
+                    : `<div class="tray-empty">Tap or spin a unit on the battlefield to inspect stats, lock, or absorb duplicates.</div>`
+                }
+              </div>
             </div>
           </section>
         </main>
-
-        <section class="bottom-bar" aria-label="Unit Inspector and Synergies">
-          <div class="bottom-card">
-            <div class="card-title">
-              <span>${selectedDef ? `${selectedDef.name} (${selectedDef.tier}* ${selectedDef.grade.toUpperCase()})` : 'NO UNIT SELECTED'}</span>
-              <span>${selectedDef?.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'NO FACTION'}</span>
-            </div>
-            ${
-              selectedUnit && selectedDef && selectedStats
-                ? `
-              <div class="inspector-row">
-                <div style="font-size:11px; line-height:1.45;">
-                  <div>ABSORB LV ${selectedUnit.absorbLv} | PROMO ${selectedUnit.promoXp}/${selectedUnit.promoGoal} | HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp}</div>
-                  <div>ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | RNG ${selectedStats.range} | CRIT ${Math.round(selectedStats.crit * 100)}%</div>
-                  <div>IMPRINTS (${selectedUnit.imprints.length}/${selectedDef.imprint_slots}): ${
-                    selectedUnit.imprints.length > 0
-                      ? selectedUnit.imprints.map((id) => IMPRINTS_BY_ID[id]?.name ?? id).join(', ')
-                      : 'Empty'
-                  }</div>
-                </div>
-                <div class="inspector-actions">
-                  <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
-                    ${selectedUnit.locked ? 'LOCKED [L]' : 'LOCK [L]'}
-                  </button>
-                  <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
-                    ABSORB UNLOCKED
-                  </button>
-                </div>
-              </div>
-            `
-                : `<div style="font-size:11px; color: var(--text-muted);">Tap or spin a unit on the battlefield to inspect stats, lock, or absorb duplicates.</div>`
-            }
-          </div>
-
-          <div class="bottom-card">
-            <div class="card-title">
-              <span>SYNERGIES, CORES & ITEMS</span>
-              <span>${run?.whetstoneActive ? 'WHETSTONE +30% ATK READY' : ''}</span>
-            </div>
-            <div class="chip-list">
-              ${
-                synergies.length > 0
-                  ? synergies
-                      .map((s) => {
-                        const f = FACTIONS[s.faction];
-                        return `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}" title="${f.summary}">${f.name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`;
-                      })
-                      .join('')
-                  : '<span class="synergy-chip">No 2*+ Factions yet</span>'
-              }
-              ${(run?.cores ?? [])
-                .map((cid) => {
-                  const c = CORES_BY_ID[cid];
-                  return `<span class="core-chip" title="${c?.description ?? ''}">CORE: ${c?.name ?? cid}</span>`;
-                })
-                .join('')}
-            </div>
-            <div class="chip-list">
-              ${
-                run && run.items.length > 0
-                  ? run.items
-                      .map((itemId, idx) => {
-                        const item = ITEMS_BY_ID[itemId];
-                        return `<button type="button" class="item-btn" data-action="use-item" data-idx="${idx}" title="${item?.description ?? ''}" ${run.phase !== 'prep' ? 'disabled' : ''}>USE: ${item?.name ?? itemId}</button>`;
-                      })
-                      .join('')
-                  : '<span style="font-size:11px; color:var(--text-muted);">Buy Items & Fate Stones in Shop with Essence.</span>'
-              }
-            </div>
-          </div>
-        </section>
 
         ${this.renderModals()}
         ${this.toastText ? `<div id="toast-banner" class="toast-banner">${this.toastText}</div>` : ''}
@@ -1176,6 +1235,78 @@ export class GameApp {
       `;
     }
 
+    if (this.activeModal === 'book') {
+      const classes: ClassId[] = ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'];
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Collection Book">
+          <div class="modal-box book-modal">
+            <div class="modal-header">
+              <h2 class="modal-title">COLLECTION &amp; PAYTABLE BOOK</h2>
+              <button type="button" data-action="close-modal">CLOSE</button>
+            </div>
+            <div class="book-pages">
+              <div class="book-page">
+                <h3 class="book-heading">7 SUMMON CLASSES</h3>
+                <div class="book-class-list">
+                  ${classes
+                    .map((cls) => {
+                      const starter = this.catalog.allies.find((u) => u.class === cls && u.tier === 1) ?? this.catalog.allies[0];
+                      return `
+                        <div class="book-row">
+                          <img class="pixel-img" src="${this.slotIcons[cls] ?? ''}" alt="${CLASS_NAMES[cls]}" width="28" height="28" />
+                          <img class="pixel-img" src="./${starter.assets.portrait}" alt="${starter.name}" width="28" height="28" />
+                          <div>
+                            <strong>${CLASS_NAMES[cls]}</strong>
+                            <div class="book-sub">${starter.role.toUpperCase()} | ${starter.attack_type.toUpperCase()}</div>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              </div>
+              <div class="book-page">
+                <h3 class="book-heading">SLOTBOUND RULES</h3>
+                <p class="book-copy">Match any 3 across 8 paylines (Jester = Wildcard) to summon Tier 1 units. 3x Jester grants Essence &amp; Gold. 9-cell match triggers <strong>PRISM JACKPOT</strong> (5-Star Prism Unit)!</p>
+                <p class="book-copy">Drag duplicates together or tap <strong>ABSORB ALL</strong> to level carries and trigger Tier Promotions &amp; Awakenings (LV 30 / 60 / 100).</p>
+                <h3 class="book-heading">WAVE CHECKPOINTS</h3>
+                <p class="book-copy">Judgment Horde: Waves 5, 15, 25.<br/>Stage Boss: Waves 10, 20, 30.<br/>Leaking or timing out on checkpoints ends the run immediately!</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.activeModal === 'synergy') {
+      const synMap = new Map(computeFactionSynergies(run?.units ?? [], this.catalog).map((s) => [s.faction, s]));
+      return `
+        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Faction Synergies">
+          <div class="modal-box">
+            <div class="modal-header">
+              <h2 class="modal-title">10 FACTION SYNERGIES (2*+ UNITS)</h2>
+              <button type="button" data-action="close-modal">CLOSE</button>
+            </div>
+            <div class="choice-grid">
+              ${Object.values(FACTIONS)
+                .map((f) => {
+                  const s = synMap.get(f.id);
+                  const cnt = s?.count ?? 0;
+                  const tier = s?.activeTier ?? 0;
+                  return `
+                    <div class="choice-card ${tier > 0 ? 'selected' : ''}" style="min-height:74px;">
+                      <span class="choice-card-title">${f.name.toUpperCase()} (${cnt} | T${tier})</span>
+                      <span class="choice-card-desc">${f.summary}</span>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
     return '';
   }
 
@@ -1238,6 +1369,12 @@ export class GameApp {
             break;
           case 'open-ban':
             this.openModal('ban');
+            break;
+          case 'open-book':
+            this.openModal('book');
+            break;
+          case 'open-synergy':
+            this.openModal('synergy');
             break;
           case 'close-modal':
             this.sound.playUiClick();

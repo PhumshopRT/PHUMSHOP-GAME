@@ -273,9 +273,16 @@ export function stepCombatSim(
       if (unit.animTimer === 0) unit.animState = 'walk';
     } else if (unit.attackCooldown <= 0) {
       unit.attackCooldown = 1 / Math.max(0.25, stats.atkSpeed);
-      unit.animState = 'attack';
-      unit.animTimer = 0.32;
       unit.attackSeq += 1;
+      const isSkillStrike = unit.attackSeq % 3 === 0;
+      if (isSkillStrike) {
+        unit.skillSeq += 1;
+        unit.animState = 'skill';
+        unit.animTimer = 0.42;
+      } else {
+        unit.animState = 'attack';
+        unit.animTimer = 0.34;
+      }
 
       const shots = 1 + stats.extraProjectiles;
       for (let s = 0; s < shots; s++) {
@@ -285,7 +292,7 @@ export function stepCombatSim(
             : runtime.enemies.find((e) => e.hp > 0 && e.uid !== nearest!.uid) ?? nearest;
 
         const isCrit = rng() < stats.crit;
-        let dmg = stats.atk * (isCrit ? stats.critMult : 1.0);
+        let dmg = stats.atk * (isCrit ? stats.critMult : 1.0) * (isSkillStrike ? 1.35 : 1.0);
         if (stats.executeBelowPct > 0 && target.hp / target.maxHp <= stats.executeBelowPct) {
           dmg *= 1.3;
         }
@@ -311,12 +318,20 @@ export function stepCombatSim(
         }
 
         events.push({
-          type: isCrit ? 'crit' : 'hit',
+          type: isCrit || isSkillStrike ? 'crit' : 'hit',
           x: target.x,
           y: target.y,
           value: finalDmg,
           classId: def.class,
-          fxKey: isCrit ? 'crit-hit' : pickFxForClass(def.class),
+          fxKey: isSkillStrike
+            ? def.class === 'mage'
+              ? 'frost-nova'
+              : def.class === 'warrior' || def.class === 'cavalry'
+                ? 'heavy-cleave'
+                : 'crit-hit'
+            : isCrit
+              ? 'crit-hit'
+              : pickFxForClass(def.class),
           isBoss: target.isBoss
         });
 
