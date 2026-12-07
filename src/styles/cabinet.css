@@ -23,8 +23,8 @@
   --panel-dark: var(--plum-dark);
   --panel-mid: var(--plum-mid);
   --panel-light: var(--plum-light);
-  --font-pixel: 'Press Start 2P', 'Silkscreen', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-body: 'Silkscreen', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-pixel: 'Press Start 2P', 'Silkscreen', 'Noto Sans Thai', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-body: 'Silkscreen', 'Noto Sans Thai', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * {
@@ -1433,6 +1433,118 @@ input:focus-visible {
   .slot-cabinet {
     grid-template-columns: 1fr;
   }
+}
+
+.app-shell.lang-th {
+  --font-pixel: 'Silkscreen', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Silkscreen', 'Noto Sans Thai', ui-sans-serif, system-ui, sans-serif;
+}
+
+.lang-th button,
+.lang-th .stage-scroll,
+.lang-th .resource-pill,
+.lang-th .wave-banner,
+.lang-th .art-status,
+.lang-th .battle-hint,
+.lang-th .dock-label,
+.lang-th .card-title,
+.lang-th .inspector-stats,
+.lang-th .modal-title,
+.lang-th .book-heading,
+.lang-th .book-tier-header,
+.lang-th .choice-card-title,
+.lang-th .choice-card-desc,
+.lang-th .shop-tip-title,
+.lang-th .shop-tip-body {
+  font-weight: 700;
+}
+
+.lang-th .stage-scroll {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.lang-th .top-btn {
+  font-size: 11px;
+  padding: 4px 8px;
+}
+
+.lang-th .strip-cost,
+.lang-th .strip-book-btn,
+.lang-th .strip-badge {
+  font-size: 11px;
+}
+
+.lang-th .odds-strip {
+  font-size: 9px;
+}
+
+.lang-th .core-meter {
+  font-size: 10px;
+}
+
+.lang-th .spin-btn,
+.lang-th .start-wave-btn,
+.lang-th .cabinet-actions > button {
+  font-size: 11px;
+  line-height: 1.15;
+  padding: 3px 4px;
+}
+
+.lang-th .side-tab {
+  font-size: 10px;
+  line-height: 1.1;
+  padding: 3px 2px;
+}
+
+.lang-th .dock-label,
+.lang-th .card-title {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.lang-th .inspector-stats {
+  font-size: 11px;
+  line-height: 1.24;
+}
+
+.lang-th .insp-sub {
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.lang-th .wave-banner,
+.lang-th .art-status,
+.lang-th .battle-hint {
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.lang-th .modal-title {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.lang-th .book-heading {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.lang-th .book-tier-header {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.lang-th .shop-lv-badge {
+  font-size: 9px;
+}
+
+.lang-th .summon-banner-title {
+  font-size: 12px;
+}
+
+.lang-th .summon-banner-sub {
+  font-size: 11px;
 }
 
 @media (prefers-reduced-motion: reduce) {

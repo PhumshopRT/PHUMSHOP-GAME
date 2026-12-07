@@ -17,7 +17,8 @@ export class SoundEngine {
     musicVolume: 0.45,
     shakeStrength: 0.8,
     reduceFlash: false,
-    battleSpeed: 1
+    battleSpeed: 1,
+    language: 'th'
   };
 
   public unlock(): void {

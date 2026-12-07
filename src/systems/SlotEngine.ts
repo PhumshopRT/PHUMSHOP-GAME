@@ -6,7 +6,7 @@ import {
 } from '../data/arenaBounds';
 import { CORES, CORES_BY_ID } from '../data/cores';
 import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
-import { getImprintSlotsForTier, getPromoGoalForTier } from '../data/progression';
+import { getImprintSlotsForTier, getPromoGoalForTier, hasPendingChoice } from '../data/progression';
 import {
   ClassId,
   CoreDef,
@@ -126,7 +126,7 @@ export function canSpin(run: RunState): { ok: boolean; reason?: string } {
   if (run.units.length > run.commandLimit) {
     return { ok: false, reason: 'UNIT CAP EXCEEDED: ABSORB UNITS' };
   }
-  if (run.pendingCoreDraft || run.pendingPromotion || run.pendingImprint || run.pendingAwakening) {
+  if (hasPendingChoice(run)) {
     return { ok: false, reason: 'RESOLVE PENDING CHOICE' };
   }
   const cost = getSpinCost(run);
@@ -437,7 +437,7 @@ export function nudgeColumn(
   if (run.phase !== 'prep') return null;
   if (run.nudgesLeft <= 0) return null;
   if (run.units.length > run.commandLimit) return null;
-  if (run.pendingCoreDraft || run.pendingPromotion || run.pendingImprint || run.pendingAwakening) {
+  if (hasPendingChoice(run)) {
     return null;
   }
 

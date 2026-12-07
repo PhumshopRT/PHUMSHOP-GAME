@@ -68,3 +68,17 @@ export function computeAbsorbGain(
 export function computePromoXpGain(gainedLv: number): number {
   return Math.max(1, Math.ceil(gainedLv * 0.8));
 }
+
+export function hasPendingChoice(run: {
+  pendingCoreDraft: unknown;
+  pendingImprint: unknown;
+  pendingPromotion: unknown;
+  pendingAwakening: unknown;
+}): boolean {
+  return Boolean(
+    run.pendingCoreDraft ||
+      run.pendingImprint ||
+      run.pendingPromotion ||
+      run.pendingAwakening
+  );
+}

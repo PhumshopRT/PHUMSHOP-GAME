@@ -4,7 +4,8 @@ import {
   computeAbsorbGain,
   computePromoXpGain,
   getImprintSlotsForTier,
-  getPromoGoalForTier
+  getPromoGoalForTier,
+  hasPendingChoice
 } from '../data/progression';
 import {
   FactionId,
@@ -237,6 +238,7 @@ export function absorbSingleUnit(
   catalog: RosterCatalog,
   rng: () => number = Math.random
 ): { ok: boolean; reason?: string; gainedLv: number; promoted: boolean } {
+  if (hasPendingChoice(run)) return { ok: false, reason: 'RESOLVE PENDING CHOICE', gainedLv: 0, promoted: false };
   if (recipientUid === donorUid) return { ok: false, reason: 'SAME UNIT', gainedLv: 0, promoted: false };
   const recipient = run.units.find((u) => u.uid === recipientUid);
   const donorIdx = run.units.findIndex((u) => u.uid === donorUid);
@@ -252,7 +254,11 @@ export function absorbSingleUnit(
   const gainedLv = computeAbsorbGain(donor.absorbLv, donorDef.tier, sameClass);
 
   recipient.absorbLv += gainedLv;
-  recipient.promoXp += computePromoXpGain(gainedLv);
+  if (recipDef.tier < 5) {
+    recipient.promoXp += computePromoXpGain(gainedLv);
+  } else {
+    recipient.promoXp = 0;
+  }
   recipient.animState = 'absorb';
   recipient.animTimer = 0.45;
 
@@ -379,7 +385,11 @@ export function resolveImprintDecision(
       recipient.imprints.push(pending.imprintId);
     } else {
       recipient.absorbLv += pending.convertBonusLv;
-      recipient.promoXp += pending.convertBonusLv;
+      if (def && def.tier < 5) {
+        recipient.promoXp += pending.convertBonusLv;
+      } else {
+        recipient.promoXp = 0;
+      }
       if (
         def &&
         def.tier < 5 &&
@@ -467,6 +477,7 @@ export function holdToAbsorbUnlocked(
   catalog: RosterCatalog,
   rng: () => number = Math.random
 ): number {
+  if (run.pendingCoreDraft || run.pendingAwakening) return 0;
   const donors = run.units
     .filter((u) => u.uid !== recipientUid && !u.locked)
     .sort((a, b) => {
@@ -478,6 +489,7 @@ export function holdToAbsorbUnlocked(
 
   let absorbed = 0;
   for (const donor of donors) {
+    if (run.pendingAwakening) break;
     if (run.pendingImprint) {
       resolveImprintDecision(
         run,
@@ -489,8 +501,10 @@ export function holdToAbsorbUnlocked(
     if (run.pendingPromotion && run.pendingPromotion.options[0]) {
       resolvePromotionDecision(run, run.pendingPromotion.options[0], meta, catalog);
     }
+    if (run.pendingAwakening) break;
     const res = absorbSingleUnit(run, recipientUid, donor.uid, meta, catalog, rng);
     if (res.ok) absorbed += 1;
+    if (run.pendingAwakening) break;
   }
   if (run.pendingImprint) {
     resolveImprintDecision(

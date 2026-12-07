@@ -11,6 +11,7 @@ import {
   WALK_MAX_Y,
   WALK_MIN_Y
 } from '../data/arenaBounds';
+import { getUiStrings } from '../data/i18n';
 import { getRarityDisplay } from '../data/rarities';
 import { STAGES_BY_ID } from '../data/stages';
 import { stepCombatSim, WaveRuntime } from '../systems/CombatSim';
@@ -125,10 +126,11 @@ export class BattleScene extends Phaser.Scene {
     this.ambientFx = new AmbientStageFX(this);
     this.bgGraphics = this.add.graphics().setDepth(0);
     this.overlayGraphics = this.add.graphics().setDepth(5);
+    const initLang = this.bridge?.getMeta()?.settings?.language ?? 'th';
     this.absorbLabel = this.add
-      .text(0, 0, 'ABSORB!', {
-        fontFamily: '"Press Start 2P", monospace',
-        fontSize: '8px',
+      .text(0, 0, getUiStrings(initLang).canvasAbsorb, {
+        fontFamily: '"Press Start 2P", "Noto Sans Thai", sans-serif',
+        fontSize: '9px',
         color: '#fde047',
         stroke: '#14121d',
         strokeThickness: 3
@@ -167,12 +169,12 @@ export class BattleScene extends Phaser.Scene {
       this.ribbonLabels.push(lbl);
     }
 
-    this.waveBannerBg = this.add.rectangle(230, 62, 320, 26, 0x14121d, 0.9).setDepth(95).setVisible(false);
+    this.waveBannerBg = this.add.rectangle(230, 62, 344, 28, 0x14121d, 0.9).setDepth(95).setVisible(false);
     this.waveBannerBg.setStrokeStyle(2, 0xfbbf24);
     this.waveBannerText = this.add
       .text(230, 62, '', {
-        fontFamily: '"Press Start 2P", monospace',
-        fontSize: '10px',
+        fontFamily: '"Press Start 2P", "Noto Sans Thai", sans-serif',
+        fontSize: '11px',
         color: '#fde047',
         stroke: '#14121d',
         strokeThickness: 3
@@ -223,14 +225,19 @@ export class BattleScene extends Phaser.Scene {
 
   public setWaveRuntime(runtime: WaveRuntime | null): void {
     this.waveRuntime = runtime;
+    const lang = this.bridge?.getMeta()?.settings?.language ?? 'th';
+    const ui = getUiStrings(lang);
     if (!runtime) {
       this.clearEnemyViews();
     } else if (runtime.isBossWave) {
-      this.showWaveBanner(`BOSS WAVE ${runtime.wave}: ${(runtime.bossName ?? 'COLOSSUS').toUpperCase()}!`, true);
+      this.showWaveBanner(
+        ui.canvasBossBanner(runtime.wave, runtime.bossName ?? 'Colossus'),
+        true
+      );
     } else if (runtime.isJudgment) {
-      this.showWaveBanner(`JUDGMENT WAVE ${runtime.wave}: HORDE RUSH!`, true);
+      this.showWaveBanner(ui.canvasJudgmentBanner(runtime.wave), true);
     } else {
-      this.showWaveBanner(`WAVE ${runtime.wave} START`, false);
+      this.showWaveBanner(ui.canvasWaveStart(runtime.wave), false);
     }
   }
 
@@ -318,6 +325,10 @@ export class BattleScene extends Phaser.Scene {
     if (!this.bridge || !this.bgGraphics) return;
     const run = this.bridge.getRun();
     const meta = this.bridge.getMeta();
+    const lang = meta.settings.language ?? 'th';
+    if (this.absorbLabel) {
+      this.absorbLabel.setText(getUiStrings(lang).canvasAbsorb);
+    }
     this.feel.configure(meta.settings.shakeStrength, meta.settings.reduceFlash);
 
     const stageId: StageId = run?.stageId ?? 'open_forest';

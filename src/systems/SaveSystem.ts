@@ -1,4 +1,9 @@
+import { META_TREE } from '../data/metaTree';
 import { MetaSaveV1, UserSettings } from '../types/game';
+
+const META_MAX_RANK_BY_ID: Record<string, number> = Object.fromEntries(
+  META_TREE.map((n) => [n.id, n.maxRank])
+);
 
 const SAVE_KEY = 'slotbound_pixel_save_v1';
 const BACKUP_KEY = 'slotbound_pixel_save_v1_bak';
@@ -9,7 +14,8 @@ export const DEFAULT_SETTINGS: UserSettings = {
   musicVolume: 0.45,
   shakeStrength: 0.8,
   reduceFlash: false,
-  battleSpeed: 1
+  battleSpeed: 1,
+  language: 'th'
 };
 
 const ALL_STAGES: MetaSaveV1['unlockedStages'] = [
@@ -47,7 +53,11 @@ function validateSave(raw: unknown): MetaSaveV1 | null {
   const upgrades: Record<string, number> = {};
   if (isRecord(raw.upgrades)) {
     for (const [k, v] of Object.entries(raw.upgrades)) {
-      if (typeof v === 'number' && v >= 0) upgrades[k] = Math.floor(v);
+      if (typeof v === 'number' && v >= 0) {
+        const floored = Math.floor(v);
+        const cap = META_MAX_RANK_BY_ID[k];
+        upgrades[k] = typeof cap === 'number' ? Math.min(floored, cap) : floored;
+      }
     }
   }
 
@@ -73,7 +83,8 @@ function validateSave(raw: unknown): MetaSaveV1 | null {
     musicVolume: typeof sRaw.musicVolume === 'number' ? Math.max(0, Math.min(1, sRaw.musicVolume)) : DEFAULT_SETTINGS.musicVolume,
     shakeStrength: typeof sRaw.shakeStrength === 'number' ? Math.max(0, Math.min(1, sRaw.shakeStrength)) : DEFAULT_SETTINGS.shakeStrength,
     reduceFlash: typeof sRaw.reduceFlash === 'boolean' ? sRaw.reduceFlash : DEFAULT_SETTINGS.reduceFlash,
-    battleSpeed: sRaw.battleSpeed === 2 ? 2 : 1
+    battleSpeed: sRaw.battleSpeed === 2 ? 2 : 1,
+    language: sRaw.language === 'en' ? 'en' : 'th'
   };
 
   return {

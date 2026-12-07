@@ -3,6 +3,7 @@ import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
 import { IMPRINTS } from '../data/imprints';
 import { ITEMS_BY_ID, SHOP_ITEMS } from '../data/items';
 import { META_TREE } from '../data/metaTree';
+import { hasPendingChoice } from '../data/progression';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import {
   ActiveShopOffer,
@@ -156,6 +157,7 @@ export function buyShopOffer(
   catalog: RosterCatalog
 ): { ok: boolean; message: string } {
   if (run.phase !== 'prep') return { ok: false, message: 'Shop only open in Prep Phase.' };
+  if (hasPendingChoice(run)) return { ok: false, message: 'Resolve pending choice first.' };
   const offer = run.shopOffers.find((o) => o.offerId === offerId);
   if (!offer || offer.purchased) return { ok: false, message: 'Already purchased.' };
   if (run.essence < offer.costEssence) return { ok: false, message: 'Not enough Essence.' };
@@ -205,6 +207,7 @@ export function buyShopOffer(
 
 export function rerollShop(run: RunState, rng: () => number = Math.random): boolean {
   if (run.phase !== 'prep') return false;
+  if (hasPendingChoice(run)) return false;
   if (run.essence < run.shopRerollCost) return false;
   run.essence -= run.shopRerollCost;
   run.shopRerollCost += 1;
@@ -214,6 +217,7 @@ export function rerollShop(run: RunState, rng: () => number = Math.random): bool
 
 export function upgradeSlotLuck(run: RunState): { ok: boolean; message: string } {
   if (run.phase !== 'prep') return { ok: false, message: 'Upgrade Slot Luck in Prep Phase.' };
+  if (hasPendingChoice(run)) return { ok: false, message: 'Resolve pending choice first.' };
   if (run.slotLuckLv >= MAX_SLOT_LUCK_LV) {
     return { ok: false, message: 'Slot Luck already maxed!' };
   }
@@ -234,6 +238,7 @@ export function useInventoryItem(
   rng: () => number = Math.random
 ): { ok: boolean; message: string; summoned?: SummonedUnitInfo } {
   if (run.phase !== 'prep') return { ok: false, message: 'Use items during Prep Phase.' };
+  if (hasPendingChoice(run)) return { ok: false, message: 'Resolve pending choice first.' };
   const itemId = run.items[itemIndex];
   if (!itemId) return { ok: false, message: 'No item in slot.' };
   const item = ITEMS_BY_ID[itemId];
@@ -304,8 +309,12 @@ export function useInventoryItem(
         run.units.find((u) => u.uid === run.selectedUnitUid) ?? run.units[0];
       if (!target) return { ok: false, message: 'Select a unit first.' };
       target.absorbLv += 3;
-      target.promoXp += 3;
       const def = catalog.alliesById[target.defId];
+      if (def && def.tier < 5) {
+        target.promoXp += 3;
+      } else {
+        target.promoXp = 0;
+      }
       if (def && def.tier < 5 && target.promoXp >= target.promoGoal && def.promotes_to.length > 0) {
         if (def.promotes_to.length === 1) {
           applyPromotion(target, def.promotes_to[0], catalog);

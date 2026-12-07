@@ -29,7 +29,7 @@ export const SHOP_ITEMS: ItemDef[] = [
     id: 'fate_stone_basic',
     name: 'Fate Stone',
     costEssence: 5,
-    description: 'Summons a random Tier 2 Uncommon unit directly onto the field.',
+    description: 'Summons a random Tier 2 Advanced unit directly onto the field.',
     kind: 'consumable',
     icon: 'assets/ui/items/fate_stone_basic.png'
   },

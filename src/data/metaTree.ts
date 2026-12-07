@@ -84,7 +84,7 @@ export const META_TREE: MetaNodeDef[] = [
   {
     id: 'prism_blessing',
     name: 'Prism Blessing',
-    description: '+2% Joker wild symbol weight on the slot machine per rank.',
+    description: '+2% Joker wild symbol weight and higher Rare/Legendary/Prism summon odds per rank.',
     cost: 9,
     maxRank: 3,
     requires: 'dormant_power'

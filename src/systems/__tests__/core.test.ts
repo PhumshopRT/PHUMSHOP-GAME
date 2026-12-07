@@ -7,8 +7,25 @@ import {
   WALK_MIN_Y
 } from '../../data/arenaBounds';
 import { getRosterCatalog } from '../../data/fallbackRoster';
+import { CORES } from '../../data/cores';
+import { FACTION_LIST } from '../../data/factions';
+import {
+  getAwakeningText,
+  getClassName,
+  getCoreText,
+  getFactionText,
+  getGradeLabel,
+  getImprintRarityLabel,
+  getImprintText,
+  getItemText,
+  getMetaNodeText,
+  getStageText,
+  getUiStrings
+} from '../../data/i18n';
 import { AWAKENING_CARDS, IMPRINTS } from '../../data/imprints';
+import { SHOP_ITEMS } from '../../data/items';
 import { META_TREE } from '../../data/metaTree';
+import { STAGES } from '../../data/stages';
 import {
   computeAbsorbGain,
   computePromoXpGain,
@@ -38,7 +55,8 @@ import {
   buyShopOffer,
   createNewRun,
   rerollShop,
-  upgradeSlotLuck
+  upgradeSlotLuck,
+  useInventoryItem
 } from '../RunManager';
 import { createDefaultSave, loadMetaSave, writeMetaSave } from '../SaveSystem';
 import {
@@ -505,6 +523,9 @@ describe('Slotbound Pixel Core Simulation', () => {
     resolveImprintDecision(run, 'graft', meta, catalog); // cannot graft -> converts instead!
     expect(carry.imprints).toEqual(['aegis']);
     expect(carry.absorbLv).toBe(lvBeforeConvert + 2);
+    if (run.pendingPromotion) {
+      resolvePromotionDecision(run, run.pendingPromotion.options[0], meta, catalog);
+    }
 
     // Slot Luck costs (120 + lv * 90) & Max Lv.8 + exact 100% odds sum
     run.gold = 99999;
@@ -571,5 +592,132 @@ describe('Slotbound Pixel Core Simulation', () => {
     expect(freshMeta.upgrades['command_limit']).toBe(cmdNode.maxRank);
     expect(buyMetaUpgrade(freshMeta, 'command_limit').ok).toBe(false);
     expect(buyMetaUpgrade(freshMeta, 'dormant_power').ok).toBe(true);
+  });
+
+  it('validates SaveSystem language migration and META_TREE maxRank clamping without corrupting valid saves', () => {
+    const store: Record<string, string> = {};
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => {
+        store[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete store[k];
+      },
+      clear: () => {},
+      key: () => null,
+      length: 0
+    };
+
+    const def = createDefaultSave();
+    expect(def.settings.language).toBe('th');
+
+    // Old save JSON missing settings.language + oversized upgrade rank gets clamped safely
+    store['slotbound_pixel_save_v1'] = JSON.stringify({
+      version: 1,
+      originite: 99,
+      upgrades: { dormant_power: 99, command_limit: 2 },
+      unlockedStages: ['open_forest'],
+      bestWaveByStage: { open_forest: 12 },
+      totalRuns: 5,
+      totalWins: 1,
+      settings: { masterVolume: 0.5, battleSpeed: 2 }
+    });
+
+    const migrated = loadMetaSave();
+    expect(migrated.save.originite).toBe(99);
+    expect(migrated.save.upgrades['dormant_power']).toBe(1);
+    expect(migrated.save.upgrades['command_limit']).toBe(2);
+    expect(migrated.save.settings.language).toBe('th');
+    expect(migrated.save.settings.battleSpeed).toBe(2);
+
+    migrated.save.settings.language = 'en';
+    writeMetaSave(migrated.save);
+    expect(loadMetaSave().save.settings.language).toBe('en');
+  });
+
+  it('blocks gameplay actions during pending decisions and keeps Tier 5 promoXp at 0', () => {
+    const meta = createDefaultSave();
+    meta.upgrades['dormant_power'] = 1;
+    const run = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+    run.gold = 2000;
+    run.essence = 50;
+    run.items.push('free_spin_token');
+
+    const t5Def = catalog.allies.find((u) => u.tier === 5)!;
+    const t5Unit = createUnitInstance(t5Def.id, catalog, 2, imprintIds, () => 0.99);
+    const donor = createUnitInstance(catalog.allies[0].id, catalog, 3, imprintIds, () => 0.99);
+    run.units.push(t5Unit, donor);
+
+    expect(absorbSingleUnit(run, t5Unit.uid, donor.uid, meta, catalog, () => 0.99).ok).toBe(true);
+    expect(t5Unit.promoXp).toBe(0);
+    expect(t5Unit.promoGoal).toBe(0);
+
+    // Pending Awakening blocks absorb, holdToAbsorb, shop, luck upgrade, and items
+    t5Unit.absorbLv = 30;
+    checkAwakeningTrigger(run, t5Unit, meta, catalog);
+    expect(run.pendingAwakening).not.toBeNull();
+
+    const extraDonor = createUnitInstance(catalog.allies[0].id, catalog, 4, imprintIds, () => 0.99);
+    run.units.push(extraDonor);
+    expect(absorbSingleUnit(run, t5Unit.uid, extraDonor.uid, meta, catalog, () => 0.99).ok).toBe(false);
+    expect(holdToAbsorbUnlocked(run, t5Unit.uid, meta, catalog, () => 0.99)).toBe(0);
+    expect(buyShopOffer(run, run.shopOffers[0].offerId, meta, catalog).ok).toBe(false);
+    expect(rerollShop(run, () => 0.5)).toBe(false);
+    expect(upgradeSlotLuck(run).ok).toBe(false);
+    expect(useInventoryItem(run, 0, meta, catalog, () => 0.5).ok).toBe(false);
+  });
+
+  it('provides complete Thai and English localization coverage without em-dashes', () => {
+    for (const lang of ['th', 'en'] as const) {
+      const ui = getUiStrings(lang);
+      expect(ui.hubTitle.length).toBeGreaterThan(3);
+      expect(ui.hubTitle).not.toContain('\u2014');
+
+      for (const cls of ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'] as const) {
+        expect(getClassName(cls, lang).length).toBeGreaterThan(0);
+      }
+      for (const rar of ['common', 'rare', 'epic'] as const) {
+        expect(getImprintRarityLabel(rar, lang).length).toBeGreaterThan(0);
+      }
+      for (const tier of [1, 2, 3, 4, 5] as const) {
+        expect(getGradeLabel(getGradeForTier(tier), tier, lang).length).toBeGreaterThan(0);
+      }
+      for (const st of STAGES) {
+        const t = getStageText(st.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.subtitle.length).toBeGreaterThan(0);
+      }
+      for (const f of FACTION_LIST) {
+        const t = getFactionText(f.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.summary.length).toBeGreaterThan(0);
+      }
+      for (const c of CORES) {
+        const t = getCoreText(c.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.desc.length).toBeGreaterThan(0);
+      }
+      for (const item of SHOP_ITEMS) {
+        const t = getItemText(item.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.desc.length).toBeGreaterThan(0);
+      }
+      for (const imp of IMPRINTS) {
+        const t = getImprintText(imp.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.desc.length).toBeGreaterThan(0);
+      }
+      for (const card of AWAKENING_CARDS) {
+        const t = getAwakeningText(card.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.desc.length).toBeGreaterThan(0);
+      }
+      for (const node of META_TREE) {
+        const t = getMetaNodeText(node.id, lang);
+        expect(t.name.length).toBeGreaterThan(0);
+        expect(t.desc.length).toBeGreaterThan(0);
+      }
+    }
   });
 });

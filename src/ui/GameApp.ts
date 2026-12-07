@@ -2,10 +2,27 @@ import { SoundEngine } from '../audio/SoundEngine';
 import { CORES_BY_ID } from '../data/cores';
 import { FACTIONS } from '../data/factions';
 import { getRosterCatalog } from '../data/fallbackRoster';
-import { AWAKENING_CARDS, IMPRINTS_BY_ID } from '../data/imprints';
+import {
+  getAwakeningText,
+  getClassName,
+  getCoreCategoryLabel,
+  getCoreText,
+  getDifficultyLabel,
+  getFactionText,
+  getGradeLabel,
+  getImprintRarityLabel,
+  getImprintText,
+  getItemText,
+  getMetaNodeText,
+  getRoleLabel,
+  getStageText,
+  getUiStrings,
+  localizeReason
+} from '../data/i18n';
+import { IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
 import { META_TREE } from '../data/metaTree';
-import { getImprintSlotsForTier } from '../data/progression';
+import { getImprintSlotsForTier, hasPendingChoice } from '../data/progression';
 import { getRarityDisplay, RARITY_BY_TIER, RARITY_TIER_ORDER } from '../data/rarities';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
@@ -47,6 +64,7 @@ import {
 import {
   ClassId,
   Difficulty,
+  Language,
   MetaSaveV1,
   RosterCatalog,
   RunState,
@@ -66,16 +84,6 @@ type ActiveModal =
   | 'result';
 
 type StageView = 'battle' | 'shop';
-
-const CLASS_NAMES: Record<ClassId, string> = {
-  warrior: 'Warrior',
-  archer: 'Archer',
-  spearman: 'Spearman',
-  mage: 'Mage',
-  cavalry: 'Cavalry',
-  duelist: 'Duelist',
-  jester: 'Jester'
-};
 
 const MANUAL_COLOR_CLASS: Partial<Record<ClassId, string>> = {
   warrior: 'crimson',
@@ -123,11 +131,16 @@ export class GameApp {
     this.root = root;
     const loaded = loadMetaSave();
     this.meta = loaded.save;
+    document.documentElement.lang = this.lang;
     this.sound.applySettings(this.meta.settings);
     this.sound.startMusicLoop();
     if (loaded.recoveredFromBackup) {
-      this.showToast('Recovered save from backup.');
+      this.showToast(getUiStrings(this.lang).toastRecovered);
     }
+  }
+
+  private get lang(): Language {
+    return this.meta.settings.language ?? 'th';
   }
 
   public async start(): Promise<void> {
@@ -198,12 +211,7 @@ export class GameApp {
       }
       if (this.activeModal !== 'none') return;
       if (!this.run || this.run.phase !== 'prep') return;
-      if (
-        this.run.pendingCoreDraft ||
-        this.run.pendingImprint ||
-        this.run.pendingPromotion ||
-        this.run.pendingAwakening
-      ) {
+      if (hasPendingChoice(this.run)) {
         return;
       }
 
@@ -253,7 +261,7 @@ export class GameApp {
       this.summonBanner = {
         name: bestHigh.name,
         portrait: def.assets.portrait,
-        rarityLabel: rarity.label.toUpperCase(),
+        rarityLabel: getGradeLabel(bestHigh.grade, bestHigh.tier, this.lang),
         rarityColor: rarity.cssColor,
         chancePct: bestHigh.chancePct,
         tier: bestHigh.tier
@@ -290,9 +298,10 @@ export class GameApp {
   private handleSpin(): void {
     if (!this.run || this.isSpinning) return;
     this.sound.unlock();
+    const ui = getUiStrings(this.lang);
     const check = canSpin(this.run);
     if (!check.ok) {
-      this.showToast(check.reason ?? 'Cannot spin');
+      this.showToast(localizeReason(check.reason ?? ui.toastCannotSpin, this.lang));
       return;
     }
 
@@ -360,11 +369,12 @@ export class GameApp {
         this.landedCols = [false, false, false];
         this.displayGrid = null;
 
+        const ui = getUiStrings(this.lang);
         if (outcome.isJackpot) {
           this.sound.playJackpot();
           this.scene?.playJackpotFx();
           this.triggerSummonPresentation(outcome.summonedUnits, true);
-          this.showToast('PRISM JACKPOT! Tier 5 Prism Unit Summoned!');
+          this.showToast(ui.toastJackpot);
         } else if (outcome.wins.length > 0) {
           this.sound.playPaylineWin(outcome.wins.length);
           this.triggerSummonPresentation(outcome.summonedUnits, false);
@@ -373,13 +383,13 @@ export class GameApp {
             null
           );
           if (best && best.tier >= 3) {
-            const r = getRarityDisplay(best.grade, best.tier);
-            this.showToast(`${r.label.toUpperCase()} PULL: ${best.name} (${best.chancePct.toFixed(2)}%)`);
+            const gLabel = getGradeLabel(best.grade, best.tier, this.lang);
+            this.showToast(ui.toastPull(gLabel, best.name, best.chancePct.toFixed(2)));
           } else if (outcome.autoRerolledByBell) {
-            this.showToast('Twisted Bell rerolled a miss into a win!');
+            this.showToast(ui.toastBellWin);
           }
         } else if (outcome.autoRerolledByBell) {
-          this.showToast('Twisted Bell triggered a free reroll!');
+          this.showToast(ui.toastBellMiss);
         }
         this.render();
         this.scene?.syncFromBridge();
@@ -396,7 +406,7 @@ export class GameApp {
       const img = cell.querySelector<HTMLImageElement>('img');
       if (img) {
         img.src = this.slotIcons[sym] ?? '';
-        img.alt = CLASS_NAMES[sym];
+        img.alt = getClassName(sym, this.lang);
       }
     });
   }
@@ -404,12 +414,17 @@ export class GameApp {
   private handleNudge(col: 0 | 1 | 2, dir: -1 | 1): void {
     if (!this.run || this.isSpinning) return;
     this.sound.unlock();
+    const ui = getUiStrings(this.lang);
+    if (hasPendingChoice(this.run)) {
+      this.showToast(localizeReason('RESOLVE PENDING CHOICE', this.lang));
+      return;
+    }
     if (this.run.nudgesLeft <= 0) {
-      this.showToast('No Nudge charges left!');
+      this.showToast(ui.toastNoNudge);
       return;
     }
     if (this.run.units.length > this.run.commandLimit) {
-      this.showToast('UNIT CAP EXCEEDED: Absorb units first!');
+      this.showToast(localizeReason('UNIT CAP EXCEEDED', this.lang));
       return;
     }
 
@@ -429,7 +444,7 @@ export class GameApp {
       this.sound.playJackpot();
       this.scene?.playJackpotFx();
       this.triggerSummonPresentation(res.summonedUnits, true);
-      this.showToast('NUDGE JACKPOT! Prism Unit Summoned!');
+      this.showToast(ui.toastNudgeJackpot);
     } else if (res.newWins.length > 0) {
       this.sound.playPaylineWin(res.newWins.length);
       this.triggerSummonPresentation(res.summonedUnits, false);
@@ -440,9 +455,10 @@ export class GameApp {
 
   private performAbsorb(recipientUid: string, donorUid: string): void {
     if (!this.run || this.run.phase !== 'prep') return;
+    const ui = getUiStrings(this.lang);
     const res = absorbSingleUnit(this.run, recipientUid, donorUid, this.meta, this.catalog);
     if (!res.ok) {
-      this.showToast(res.reason ?? 'Cannot absorb');
+      this.showToast(localizeReason(res.reason ?? 'Cannot absorb', this.lang));
       return;
     }
     const recip = this.run.units.find((u) => u.uid === recipientUid);
@@ -451,10 +467,10 @@ export class GameApp {
     }
     if (res.promoted) {
       this.sound.playPromote();
-      this.showToast('Unit Promoted!');
+      this.showToast(ui.toastPromoted);
     } else {
       this.sound.playAbsorb();
-      this.showToast(`Absorbed +${res.gainedLv} LV!`);
+      this.showToast(ui.toastAbsorbed(res.gainedLv));
     }
     this.render();
     this.scene?.syncFromBridge();
@@ -462,17 +478,24 @@ export class GameApp {
 
   private handleHoldToAbsorb(): void {
     if (!this.run || this.run.phase !== 'prep') return;
+    const ui = getUiStrings(this.lang);
+    if (hasPendingChoice(this.run)) {
+      this.showToast(localizeReason('RESOLVE PENDING CHOICE', this.lang));
+      return;
+    }
     const target =
       this.run.units.find((u) => u.uid === this.run!.selectedUnitUid) ?? this.run.units[0];
     if (!target) return;
     const count = holdToAbsorbUnlocked(this.run, target.uid, this.meta, this.catalog);
     if (count <= 0) {
-      this.showToast('No unlocked donor units available.');
+      this.showToast(ui.toastNoDonors);
       return;
     }
     this.sound.playAbsorb();
     this.scene?.playAbsorbFx(target.x, target.y);
-    this.showToast(`Mass Absorbed ${count} unlocked units into ${this.catalog.alliesById[target.defId]?.name ?? 'Unit'}!`);
+    this.showToast(
+      ui.toastMassAbsorb(count, this.catalog.alliesById[target.defId]?.name ?? 'Unit')
+    );
     this.render();
     this.scene?.syncFromBridge();
   }
@@ -500,6 +523,15 @@ export class GameApp {
     writeMetaSave(this.meta);
     this.sound.playUiClick();
     this.render();
+  }
+
+  private toggleLanguage(): void {
+    this.meta.settings.language = this.lang === 'th' ? 'en' : 'th';
+    document.documentElement.lang = this.lang;
+    writeMetaSave(this.meta);
+    this.sound.playUiClick();
+    this.render();
+    this.scene?.syncFromBridge();
   }
 
   private toggleAutoWave(): void {
@@ -547,8 +579,13 @@ export class GameApp {
       this.autoWaveTimer = null;
     }
     if (!this.run || this.run.phase !== 'prep') return;
+    const ui = getUiStrings(this.lang);
+    if (hasPendingChoice(this.run)) {
+      this.showToast(localizeReason('RESOLVE PENDING CHOICE', this.lang));
+      return;
+    }
     if (this.run.units.length === 0) {
-      this.showToast('Summon at least 1 unit before combat!');
+      this.showToast(ui.toastSummonFirst);
       return;
     }
     this.sound.unlock();
@@ -568,6 +605,7 @@ export class GameApp {
 
   private handleWaveEnded(won: boolean, failReason: string | null): void {
     if (!this.run) return;
+    const ui = getUiStrings(this.lang);
     if (won) {
       const reward = completeWaveVictory(this.run, this.meta, this.catalog);
       writeMetaSave(this.meta);
@@ -576,7 +614,7 @@ export class GameApp {
         this.activeModal = 'result';
       } else {
         this.sound.playPaylineWin(2);
-        this.showToast(`Wave Cleared! +${reward.goldBonus}g, +${reward.essenceEarned} Essence`);
+        this.showToast(ui.toastWaveClear(reward.goldBonus, reward.essenceEarned));
         this.scheduleAutoWaveIfReady();
       }
     } else {
@@ -598,7 +636,7 @@ export class GameApp {
   private toggleShopView(force?: StageView): void {
     if (!this.run) return;
     if (this.run.phase !== 'prep' && (force ?? (this.stageView === 'battle' ? 'shop' : 'battle')) === 'shop') {
-      this.showToast('Shop only open in Prep Phase!');
+      this.showToast(localizeReason('Shop only open in Prep Phase', this.lang));
       return;
     }
     this.sound.playUiClick();
@@ -608,6 +646,7 @@ export class GameApp {
 
   private updateTopAndInspectorFast(): void {
     if (!this.run) return;
+    const ui = getUiStrings(this.lang);
     const goldEl = this.root.querySelector('#top-gold-val');
     if (goldEl) goldEl.textContent = `${this.run.gold}`;
     const livesEl = this.root.querySelector('#top-lives-val');
@@ -615,7 +654,11 @@ export class GameApp {
     const waveStatusEl = this.root.querySelector('#combat-wave-status');
     const telemetry = this.scene?.getWaveTelemetry();
     if (waveStatusEl && telemetry) {
-      waveStatusEl.textContent = `TIME ${telemetry.remainingSec}s | FOES ${telemetry.defeated}/${telemetry.total}`;
+      waveStatusEl.textContent = ui.combatTelemetry(
+        telemetry.remainingSec,
+        telemetry.defeated,
+        telemetry.total
+      );
     }
   }
 
@@ -650,8 +693,12 @@ export class GameApp {
     }
 
     const run = this.run;
+    const lang = this.lang;
+    const ui = getUiStrings(lang);
     const stage = STAGES_BY_ID[run?.stageId ?? this.selectedStage] ?? STAGES[0];
+    const stageLoc = getStageText(stage.id, lang);
     const overCap = run ? run.units.length > run.commandLimit : false;
+    const pendingBlocked = Boolean(run && hasPendingChoice(run));
     const waveStatus = run ? isJudgmentOrBossWave(run) : { isJudgment: false, isBoss: false };
     const spinCheck = run ? canSpin(run) : { ok: false, reason: '' };
     const spinCost = run ? getSpinCost(run) : 100;
@@ -675,6 +722,16 @@ export class GameApp {
     const liveOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
     const luckCost = run ? getSlotLuckUpgradeCost(run) : 120;
     const luckMaxed = (run?.slotLuckLv ?? 0) >= MAX_SLOT_LUCK_LV;
+    const nextLuckOdds =
+      run && !luckMaxed
+        ? computeSummonOdds({ ...run, slotLuckLv: run.slotLuckLv + 1 }, this.meta, 1)
+        : null;
+    const formatSignedDelta = (val: number, digits: number) =>
+      `${val >= 0 ? '+' : ''}${val.toFixed(digits)}%`;
+    const nextLuckDeltaText =
+      liveOdds && nextLuckOdds
+        ? `T2 ${formatSignedDelta(nextLuckOdds.uncommon - liveOdds.uncommon, 1)} | T3 ${formatSignedDelta(nextLuckOdds.rare - liveOdds.rare, 1)} | T4 ${formatSignedDelta(nextLuckOdds.legendary - liveOdds.legendary, 2)} | T5 ${formatSignedDelta(nextLuckOdds.prism - liveOdds.prism, 2)}`
+        : '';
     const selectedRarity = selectedDef ? getRarityDisplay(selectedDef.grade, selectedDef.tier) : null;
     const isShopOpen = Boolean(run && run.phase === 'prep' && this.stageView === 'shop');
 
@@ -707,9 +764,14 @@ export class GameApp {
       for (const [cls, lv] of manualEntries) {
         if (!lv || lv <= 0) continue;
         const mItem = ITEMS_BY_ID[`manual_${cls}`];
+        const mText = getItemText(`manual_${cls}`, lang);
+        const clsName = getClassName(cls, lang);
         relicSockets.push({
-          name: `${CLASS_NAMES[cls]} Manual`,
-          desc: `${CLASS_NAMES[cls]}s ATK +${lv * 10}% and SPD +${lv * 8}%. (Lv.${lv})`,
+          name: mText.name,
+          desc:
+            lang === 'th'
+              ? `${clsName} ได้รับ ATK +${lv * 10}% และ SPD +${lv * 8}% (Lv.${lv})`
+              : `${clsName}s ATK +${lv * 10}% and SPD +${lv * 8}%. (Lv.${lv})`,
           icon: mItem?.icon ?? 'assets/ui/items/manual_mage.png',
           colorClass: MANUAL_COLOR_CLASS[cls] ?? 'purple',
           badge: `Lv.${lv}`
@@ -718,9 +780,10 @@ export class GameApp {
       for (const cid of run.cores) {
         const c = CORES_BY_ID[cid];
         if (!c) continue;
+        const cText = getCoreText(c.id, lang);
         relicSockets.push({
-          name: c.name,
-          desc: c.description,
+          name: cText.name,
+          desc: cText.desc,
           icon: c.icon,
           colorClass: c.slotColor
         });
@@ -730,51 +793,52 @@ export class GameApp {
     const nextCheckWave = Math.ceil((run?.wave ?? 1) / 5) * 5;
     const wavesUntilCheck = Math.max(0, nextCheckWave - (run?.wave ?? 1));
     const checkStatusText = waveStatus.isBoss
-      ? 'BOSS WAVE!'
+      ? ui.bossWaveShort
       : waveStatus.isJudgment
-        ? 'HORDE!'
-        : `in ${wavesUntilCheck === 0 ? 5 : wavesUntilCheck} waves`;
+        ? ui.hordeWaveShort
+        : ui.inWaves(wavesUntilCheck === 0 ? 5 : wavesUntilCheck);
 
     // Default tooltip inside Skeleton Shop
     const firstOffer = run?.shopOffers.find((o) => !o.purchased) ?? run?.shopOffers[0];
     const firstOfferDef = firstOffer ? ITEMS_BY_ID[firstOffer.itemId] : null;
+    const firstOfferText = firstOfferDef ? getItemText(firstOfferDef.id, lang) : null;
     const firstOfferLv =
       firstOfferDef?.manualClass && run ? (run.manuals?.[firstOfferDef.manualClass] ?? 0) : 0;
-    const defaultTipTitle = firstOfferDef?.name ?? 'Skeleton Merchant';
-    const defaultTipBody = firstOfferDef
-      ? `${firstOfferDef.description}${firstOfferDef.manualClass ? ` (Lv.${firstOfferLv})` : ''}`
-      : 'Browse Potions, Manuals & Fate Stones.';
+    const defaultTipTitle = firstOfferText?.name ?? ui.skeletonMerchantDefault;
+    const defaultTipBody = firstOfferText
+      ? `${firstOfferText.desc}${firstOfferDef?.manualClass ? ` (Lv.${firstOfferLv})` : ''}`
+      : ui.skeletonMerchantHint;
 
     this.root.innerHTML = `
-      <div class="app-shell">
+      <div class="app-shell lang-${lang}">
         <header class="top-bar">
           <div class="top-group">
-            <div class="stage-scroll" title="Stage ${stageNum}: ${stage.name} (${(run?.difficulty ?? this.selectedDifficulty).toUpperCase()})">
+            <div class="stage-scroll" title="${ui.stagePrefix} ${stageNum}: ${stageLoc.name} (${getDifficultyLabel(run?.difficulty ?? this.selectedDifficulty, lang)})">
               <span class="stage-num">${run?.wave ?? 1}</span>
-              <span class="stage-name">${stage.name}</span>
+              <span class="stage-name">${stageLoc.name}</span>
             </div>
             <div class="resource-pill">
-              <span class="res-item res-gold" title="Gold for Slot Spins">
+              <span class="res-item res-gold" title="${ui.goldTip}">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_gold.png" alt="Gold" width="16" height="16" />
                 <span id="top-gold-val">${run?.gold ?? 0}</span>
               </span>
-              <span class="res-item res-lives" title="Lives remaining">
+              <span class="res-item res-lives" title="${ui.livesTip}">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_heart.png" alt="Lives" width="16" height="16" />
                 <span id="top-lives-val">${run?.lives ?? 5}</span>
               </span>
-              <span class="res-item ${overCap ? 'danger' : ''}" title="Deployed Units / Command Limit">
+              <span class="res-item ${overCap ? 'danger' : ''}" title="${ui.unitsTip}">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_unit.png" alt="Units" width="16" height="16" />
                 <span>${run?.units.length ?? 0}/${run?.commandLimit ?? 5}</span>
               </span>
-              <span class="res-item res-ess" title="Essence Crystals for Shop">
+              <span class="res-item res-ess" title="${ui.essenceTip}">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_essence.png" alt="Essence" width="16" height="16" />
                 <span>${run?.essence ?? 0}</span>
               </span>
-              <span class="res-item" title="Wave Progress">
+              <span class="res-item" title="${ui.waveTip}">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_skull.png" alt="Wave" width="16" height="16" />
                 <span>${run?.endlessMode ? `W${run.wave}` : `${run?.wave ?? 1}/${run?.maxWaves ?? 20}`}</span>
               </span>
-              <span class="res-item res-check ${isDangerWave ? 'danger' : ''}" title="Countdown to Judgment / Boss Checkpoint Wave ${nextCheckWave}">
+              <span class="res-item res-check ${isDangerWave ? 'danger' : ''}" title="${ui.checkpointTip} (W${nextCheckWave})">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_boss.png" alt="Checkpoint" width="16" height="16" />
                 <span>${checkStatusText}</span>
               </span>
@@ -782,13 +846,16 @@ export class GameApp {
           </div>
           <div class="top-group">
             <button type="button" class="top-btn ${run?.autoWave ? 'toggle-active' : ''}" data-action="toggle-auto" aria-label="Toggle auto wave start">
-              AUTO:${run?.autoWave ? 'ON' : 'OFF'}
+              ${run?.autoWave ? ui.autoOn : ui.autoOff}
             </button>
             <button type="button" class="top-btn" data-action="toggle-speed" aria-label="Toggle battle speed">
               ${this.meta.settings.battleSpeed}X
             </button>
-            <button type="button" class="top-btn" data-action="open-settings">SET</button>
-            <button type="button" class="top-btn" data-action="open-hub">HUB</button>
+            <button type="button" class="top-btn" data-action="toggle-lang" aria-label="Switch language TH or EN" title="สลับภาษา / Switch Language (TH / EN)">
+              ${lang === 'th' ? 'TH' : 'EN'}
+            </button>
+            <button type="button" class="top-btn" data-action="open-settings">${ui.settingsBtn}</button>
+            <button type="button" class="top-btn" data-action="open-hub">${ui.hubBtn}</button>
           </div>
         </header>
 
@@ -802,18 +869,18 @@ export class GameApp {
               <div class="cabinet-top-strip">
                 ${
                   run?.cores.includes('ban_stamp')
-                    ? `<button type="button" class="strip-badge ban-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>BAN:${run.bannedSymbol ? CLASS_NAMES[run.bannedSymbol].slice(0, 3).toUpperCase() : 'NO'}</button>`
-                    : `<div class="strip-badge" title="Nudge charges left"><img class="pixel-img" src="./assets/ui/icons/btn_nudge_fist.png" alt="Nudges" width="16" height="16" /><span>${run?.nudgesLeft ?? 0}</span></div>`
+                    ? `<button type="button" class="strip-badge ban-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>${ui.banBtn}:${run.bannedSymbol ? getClassName(run.bannedSymbol, lang) : ui.banNone}</button>`
+                    : `<div class="strip-badge" title="${ui.nudgesLeft}"><img class="pixel-img" src="./assets/ui/icons/btn_nudge_fist.png" alt="Nudges" width="16" height="16" /><span>${run?.nudgesLeft ?? 0}</span></div>`
                 }
-                <div class="strip-cost" title="Next Spin Cost">${overCap ? 'CAP!' : isFever ? 'GOLD!' : `${spinCost}`}</div>
-                <button type="button" class="strip-book-btn" data-action="open-book" aria-label="Collection Book" title="Collection Book & Rarity Paytable">
+                <div class="strip-cost" title="${ui.spinBtn(spinCost)}">${overCap ? ui.capTag : isFever ? ui.goldTag : `${spinCost}`}</div>
+                <button type="button" class="strip-book-btn" data-action="open-book" aria-label="${ui.bookTitle}" title="${ui.bookTitle}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_book.png" alt="Book" width="18" height="18" />
                 </button>
               </div>
 
               ${
                 overCap
-                  ? `<div class="cap-alert" role="alert">CAP EXCEEDED! Absorb units first.</div>`
+                  ? `<div class="cap-alert" role="alert">${ui.capAlert}</div>`
                   : ''
               }
 
@@ -828,7 +895,7 @@ export class GameApp {
                         const landCls = this.landedCols[col] ? 'landed' : '';
                         return `
                           <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
-                            <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${CLASS_NAMES[sym]}" width="38" height="38" />
+                            <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${getClassName(sym, lang)}" width="38" height="38" />
                           </div>
                         `;
                       })
@@ -841,8 +908,8 @@ export class GameApp {
                   class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
                   data-action="spin"
                   ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
-                  aria-label="Pull Slot Lever to Spin (${spinCost}g)"
-                  title="Pull Lever (${spinCost}g) [Space]"
+                  aria-label="${ui.pullLeverLabel} (${spinCost}g)"
+                  title="${ui.pullLeverLabel} (${spinCost}G) [Space]"
                 >
                   <span class="lever-knob"></span>
                   <span class="lever-shaft"></span>
@@ -860,9 +927,9 @@ export class GameApp {
                       class="nudge-btn"
                       data-action="nudge"
                       data-col="${col}"
-                      ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || this.isSpinning ? 'disabled' : ''}
-                      aria-label="Nudge Column ${col + 1}"
-                      title="Nudge Column ${col + 1} (${run?.nudgesLeft ?? 0} left)"
+                      ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || pendingBlocked || this.isSpinning ? 'disabled' : ''}
+                      aria-label="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
+                      title="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
                     >
                       <span class="nudge-arrow">&#9660;</span>
                     </button>
@@ -871,16 +938,16 @@ export class GameApp {
                     .join('')}
                 </div>
 
-                <div class="odds-strip ${run?.goldenLeverActive ? 'lever-hot' : ''}" title="Live Summon Rarity Odds: Common / Uncommon / Rare / Legendary / Prism">
-                  <span style="color:#e2e8f0;">C ${liveOdds ? liveOdds.common.toFixed(1) : '81.9'}%</span>
-                  <span style="color:#4ade80;">U ${liveOdds ? liveOdds.uncommon.toFixed(1) : '15.0'}%</span>
-                  <span style="color:#c084fc;">R ${liveOdds ? liveOdds.rare.toFixed(1) : '3.0'}%</span>
-                  <span style="color:#fbbf24;">L ${liveOdds ? liveOdds.legendary.toFixed(2) : '0.10'}%</span>
-                  <span style="color:#67e8f9;">P ${liveOdds ? liveOdds.prism.toFixed(2) : '0.02'}%</span>
+                <div class="odds-strip ${run?.goldenLeverActive ? 'lever-hot' : ''}" title="${ui.oddsTitle}">
+                  <span style="color:#e2e8f0;">T1 ${liveOdds ? liveOdds.common.toFixed(1) : '81.9'}%</span>
+                  <span style="color:#4ade80;">T2 ${liveOdds ? liveOdds.uncommon.toFixed(1) : '15.0'}%</span>
+                  <span style="color:#c084fc;">T3 ${liveOdds ? liveOdds.rare.toFixed(1) : '3.0'}%</span>
+                  <span style="color:#fbbf24;">T4 ${liveOdds ? liveOdds.legendary.toFixed(2) : '0.10'}%</span>
+                  <span style="color:#67e8f9;">T5 ${liveOdds ? liveOdds.prism.toFixed(2) : '0.02'}%</span>
                 </div>
 
-                <div class="core-meter" title="Spins until next Core Draft">
-                  <span>CORE</span>
+                <div class="core-meter" title="${ui.coreMeterTip}">
+                  <span>${ui.coreMeterLabel}</span>
                   <div class="meter-bar" aria-hidden="true">
                     <div class="meter-fill" style="width:${Math.min(100, ((run?.spinsTowardCore ?? 0) / (run?.coreInterval ?? 4)) * 100)}%"></div>
                   </div>
@@ -896,26 +963,28 @@ export class GameApp {
                   >
                     ${
                       this.isSpinning
-                        ? 'SPINNING...'
+                        ? ui.spinning
                         : spinCheck.ok
-                          ? `SPIN (${spinCost}g)`
-                          : spinCheck.reason
+                          ? ui.spinBtn(spinCost)
+                          : overCap
+                            ? ui.capExceedShort
+                            : localizeReason(spinCheck.reason ?? ui.toastCannotSpin, lang)
                     }
                   </button>
                   <button
                     type="button"
                     class="start-wave-btn ${isDangerWave ? 'judgment' : ''}"
                     data-action="start-wave"
-                    ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''}
+                    ${!run || run.phase !== 'prep' || run.units.length === 0 || pendingBlocked ? 'disabled' : ''}
                   >
                     ${
                       run?.phase === 'combat'
-                        ? 'FIGHTING...'
+                        ? ui.fighting
                         : waveStatus.isBoss
-                          ? 'BOSS FIGHT!'
+                          ? ui.bossFightBtn
                           : waveStatus.isJudgment
-                            ? 'HORDE FIGHT!'
-                            : 'FIGHT [ENTER]'
+                            ? ui.hordeFightBtn
+                            : ui.fightBtn
                     }
                   </button>
                   <button
@@ -924,16 +993,16 @@ export class GameApp {
                     data-action="toggle-absorb"
                     ${!run || run.phase !== 'prep' ? 'disabled' : ''}
                   >
-                    ABSORB:${run?.absorbMode ? 'ON' : 'OFF'}
+                    ${run?.absorbMode ? ui.absorbOn : ui.absorbOff}
                   </button>
                   <button
                     type="button"
                     class="luck-btn"
                     data-action="upgrade-luck"
-                    title="Slot Luck Lv.${run?.slotLuckLv ?? 0}/${MAX_SLOT_LUCK_LV}: Upgrade to raise Uncommon, Rare, Legendary & Prism summon odds"
-                    ${!run || run.phase !== 'prep' || luckMaxed || run.gold < luckCost ? 'disabled' : ''}
+                    title="${luckMaxed ? ui.luckMaxTip : ui.nextLuckNote((run?.slotLuckLv ?? 0) + 1, nextLuckDeltaText)}"
+                    ${!run || run.phase !== 'prep' || luckMaxed || pendingBlocked || run.gold < luckCost ? 'disabled' : ''}
                   >
-                    ${luckMaxed ? `LUCK MAX (${MAX_SLOT_LUCK_LV}/${MAX_SLOT_LUCK_LV})` : `LUCK ${run?.slotLuckLv ?? 0}/${MAX_SLOT_LUCK_LV} (${luckCost}g)`}
+                    ${luckMaxed ? ui.luckMaxBtn(MAX_SLOT_LUCK_LV) : ui.luckBtn(run?.slotLuckLv ?? 0, MAX_SLOT_LUCK_LV, luckCost)}
                   </button>
                 </div>
               </div>
@@ -947,26 +1016,25 @@ export class GameApp {
                     return `<div class="item-slot empty" aria-hidden="true"></div>`;
                   }
                   const item = ITEMS_BY_ID[st.itemId];
-                  const title = item?.name ?? st.itemId;
-                  const desc = item?.description ?? '';
+                  const itemText = getItemText(st.itemId, lang);
                   return `
                     <button
                       type="button"
                       class="item-slot filled"
                       data-action="use-item"
                       data-idx="${st.firstIdx}"
-                      data-tip-title="${title}"
-                      data-tip-body="${desc}"
-                      title="${title}: ${desc}"
-                      ${!run || run.phase !== 'prep' ? 'disabled' : ''}
+                      data-tip-title="${itemText.name}"
+                      data-tip-body="${itemText.desc}"
+                      title="${itemText.name}: ${itemText.desc}"
+                      ${!run || run.phase !== 'prep' || pendingBlocked ? 'disabled' : ''}
                     >
-                      <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/fate_stone_basic.png'}" alt="${title}" width="26" height="26" />
+                      <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/fate_stone_basic.png'}" alt="${itemText.name}" width="26" height="26" />
                       ${st.count > 1 ? `<span class="slot-qty">${st.count}</span>` : ''}
                     </button>
                   `;
                 }).join('')}
               </div>
-              <div class="tray-side-cap" title="Unique Consumable Item Slots">${itemStacks.length}/8</div>
+              <div class="tray-side-cap" title="${ui.trayCapTip}">${itemStacks.length}/8</div>
             </section>
           </div>
 
@@ -980,7 +1048,7 @@ export class GameApp {
                     <img class="pixel-img" src="./${this.summonBanner.portrait}" alt="${this.summonBanner.name}" width="32" height="32" />
                     <div class="summon-banner-copy">
                       <div class="summon-banner-title" style="color:${this.summonBanner.rarityColor};">${this.summonBanner.name} (${this.summonBanner.rarityLabel})</div>
-                      <div class="summon-banner-sub">CHANCE: ${this.summonBanner.chancePct.toFixed(2)}%</div>
+                      <div class="summon-banner-sub">${ui.chancePrefix}: ${this.summonBanner.chancePct.toFixed(2)}%</div>
                     </div>
                   </div>
                 `
@@ -990,21 +1058,21 @@ export class GameApp {
                   <div class="wave-banner ${isDangerWave ? 'judgment' : ''}">
                     ${
                       isShopOpen
-                        ? `SKELETON SHOP | ESSENCE: ${run?.essence ?? 0}`
+                        ? ui.shopHeader(run?.essence ?? 0)
                         : waveStatus.isBoss
-                          ? `BOSS WAVE ${run?.wave}: Breach ends run!`
+                          ? ui.bossWaveHeader(run?.wave ?? 1)
                           : waveStatus.isJudgment
-                            ? `JUDGMENT W${run?.wave}: Massive horde rush!`
-                            : `Wave ${run?.wave ?? 1}: Hold the left gate`
+                            ? ui.judgmentWaveHeader(run?.wave ?? 1)
+                            : ui.normalWaveHeader(run?.wave ?? 1)
                     }
                   </div>
                   <div class="art-status" id="combat-wave-status">
                     ${
                       isShopOpen
-                        ? `PREP SHOP`
+                        ? ui.prepShopTag
                         : run?.phase === 'combat'
-                          ? 'ENGAGING WAVE...'
-                          : `Next Check: W${nextCheckWave}`
+                          ? ui.engagingWave
+                          : ui.nextCheck(nextCheckWave)
                     }
                   </div>
                 </div>
@@ -1015,7 +1083,7 @@ export class GameApp {
                     isShopOpen && run
                       ? `
                     <div class="skeleton-shop-view" role="region" aria-label="Skeleton Shop">
-                      <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_bg.png" alt="Skeleton Merchant" />
+                      <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_bg.png" alt="${ui.skeletonMerchantDefault}" />
                       <div class="shop-tooltip-card">
                         <div id="shop-tip-title" class="shop-tip-title">${defaultTipTitle}</div>
                         <div id="shop-tip-body" class="shop-tip-body">${defaultTipBody}</div>
@@ -1026,25 +1094,27 @@ export class GameApp {
                             .slice(0, 3)
                             .map((offer) => {
                               const item = ITEMS_BY_ID[offer.itemId];
+                              const itemText = getItemText(offer.itemId, lang);
                               const mLv =
                                 item?.manualClass && run ? (run.manuals?.[item.manualClass] ?? 0) : null;
-                              const tipBody = `${item?.description ?? ''}${mLv !== null ? ` (Lv.${mLv})` : ''}`;
-                              const affordable = !offer.purchased && run.essence >= offer.costEssence;
+                              const tipBody = `${itemText.desc}${mLv !== null ? ` (Lv.${mLv})` : ''}`;
+                              const affordable =
+                                !offer.purchased && !pendingBlocked && run.essence >= offer.costEssence;
                               return `
                                 <button
                                   type="button"
                                   class="shop-offer-slot ${offer.purchased ? 'sold' : ''}"
                                   data-action="buy-offer"
                                   data-id="${offer.offerId}"
-                                  data-tip-title="${item?.name ?? offer.itemId}"
+                                  data-tip-title="${itemText.name}"
                                   data-tip-body="${tipBody}"
                                   ${!affordable ? 'disabled' : ''}
                                 >
-                                  <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/iron_gauntlet.png'}" alt="${item?.name ?? offer.itemId}" width="32" height="32" />
+                                  <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/iron_gauntlet.png'}" alt="${itemText.name}" width="32" height="32" />
                                   ${mLv !== null ? `<span class="shop-lv-badge">Lv.${mLv}</span>` : ''}
                                   <span class="shop-cost-line">
                                     <img class="pixel-img" src="./assets/ui/icons/hud_essence.png" alt="" width="11" height="11" />
-                                    <span>${offer.purchased ? 'SOLD' : offer.costEssence}</span>
+                                    <span>${offer.purchased ? ui.soldLabel : offer.costEssence}</span>
                                   </span>
                                 </button>
                               `;
@@ -1057,22 +1127,22 @@ export class GameApp {
                             type="button"
                             class="shop-offer-slot util"
                             data-action="close-shop"
-                            data-tip-title="Leave Shop"
-                            data-tip-body="Return directly to your battlefield formation."
-                            title="Return to Battlefield"
+                            data-tip-title="${ui.exitShopTitle}"
+                            data-tip-body="${ui.exitShopDesc}"
+                            title="${ui.exitShopTitle}"
                           >
-                            <img class="pixel-img" src="./assets/ui/icons/shop_ban_cross.png" alt="Exit Shop" width="28" height="28" />
-                            <span class="shop-cost-line">EXIT</span>
+                            <img class="pixel-img" src="./assets/ui/icons/shop_ban_cross.png" alt="${ui.exitShopBtn}" width="28" height="28" />
+                            <span class="shop-cost-line">${ui.exitShopBtn}</span>
                           </button>
                           <button
                             type="button"
                             class="shop-offer-slot util"
                             data-action="reroll-shop"
-                            data-tip-title="Reroll Shop"
-                            data-tip-body="Refresh all 3 Skeleton Shop offers for ${run.shopRerollCost} Essence."
-                            ${run.essence < run.shopRerollCost ? 'disabled' : ''}
+                            data-tip-title="${ui.rerollTitle}"
+                            data-tip-body="${ui.rerollDesc(run.shopRerollCost)}"
+                            ${pendingBlocked || run.essence < run.shopRerollCost ? 'disabled' : ''}
                           >
-                            <img class="pixel-img" src="./assets/ui/icons/shop_reroll_dice.png" alt="Reroll" width="28" height="28" />
+                            <img class="pixel-img" src="./assets/ui/icons/shop_reroll_dice.png" alt="${ui.rerollTitle}" width="28" height="28" />
                             <span class="shop-cost-line">
                               <img class="pixel-img" src="./assets/ui/icons/hud_essence.png" alt="" width="11" height="11" />
                               <span>${run.shopRerollCost}</span>
@@ -1087,46 +1157,46 @@ export class GameApp {
                 </div>
 
                 <div class="battle-hint">
-                  <span>${isShopOpen ? 'Hover items & bottom Manuals to inspect stats.' : 'Drag to move / drop onto unit to ABSORB.'}</span>
-                  <span>[Space] Spin | [1-3] Nudge | [S] Shop | [Enter] Fight</span>
+                  <span>${isShopOpen ? ui.shopHint : ui.battleHint}</span>
+                  <span>${ui.hotkeysHint}</span>
                 </div>
               </div>
 
               <nav class="side-tabs" aria-label="Slotbound Quick Tabs">
-                <button type="button" class="side-tab dark" data-action="open-synergy" title="Army Faction Synergies">
+                <button type="button" class="side-tab dark" data-action="open-synergy" title="${ui.synTitle}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_syn.png" alt="" width="18" height="18" />
-                  <span>SYN</span>
+                  <span>${ui.tabSyn}</span>
                 </button>
-                <button type="button" class="side-tab dark" data-action="open-meta" title="Originite Upgrade Tree">
+                <button type="button" class="side-tab dark" data-action="open-meta" title="${ui.metaTitle}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_tree.png" alt="" width="18" height="18" />
-                  <span>TREE</span>
+                  <span>${ui.tabTree}</span>
                 </button>
-                <button type="button" class="side-tab cream" data-action="open-book" title="Collection Book">
+                <button type="button" class="side-tab cream" data-action="open-book" title="${ui.bookTitle}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_book.png" alt="" width="18" height="18" />
-                  <span>BOOK</span>
+                  <span>${ui.tabBook}</span>
                 </button>
-                <button type="button" class="side-tab cream ${isShopOpen ? 'active-tab' : ''}" data-action="toggle-shop" ${!run || run.phase !== 'prep' ? 'disabled' : ''} title="Toggle Skeleton Shop [S]">
+                <button type="button" class="side-tab cream ${isShopOpen ? 'active-tab' : ''}" data-action="toggle-shop" ${!run || run.phase !== 'prep' ? 'disabled' : ''} title="${ui.shopHint}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_shop_bag.png" alt="" width="18" height="18" />
-                  <span>SHOP</span>
+                  <span>${ui.tabShop}</span>
                 </button>
-                <button type="button" class="side-tab cream" data-action="open-hub" title="Campaign Stage Hub">
+                <button type="button" class="side-tab cream" data-action="open-hub" title="${ui.stageHubBtn}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_stage_scroll.png" alt="" width="18" height="18" />
-                  <span>STAGE</span>
+                  <span>${ui.tabStage}</span>
                 </button>
-                <button type="button" class="side-tab cream fight ${isDangerWave ? 'danger' : ''}" data-action="start-wave" ${!run || run.phase !== 'prep' || run.units.length === 0 ? 'disabled' : ''} title="Start Wave [Enter]">
+                <button type="button" class="side-tab cream fight ${isDangerWave ? 'danger' : ''}" data-action="start-wave" ${!run || run.phase !== 'prep' || run.units.length === 0 || pendingBlocked ? 'disabled' : ''} title="${ui.fightBtn}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_swords.png" alt="" width="18" height="18" />
-                  <span>FIGHT</span>
+                  <span>${ui.tabFight}</span>
                 </button>
               </nav>
             </div>
 
             <div class="bottom-dock">
               <div class="core-sockets" aria-label="Active Manuals and Cores">
-                <div class="dock-label">RELICS &amp; MANUALS (${relicSockets.length}/6)</div>
+                <div class="dock-label">${ui.relicsLabel(relicSockets.length)}</div>
                 <div class="sockets-row">
                   ${Array.from({ length: 6 }, (_, i) => {
                     const rel = relicSockets[i];
-                    if (!rel) return `<div class="relic-socket empty" title="Empty Relic/Manual Socket"></div>`;
+                    if (!rel) return `<div class="relic-socket empty" title="${ui.emptySocketTip}"></div>`;
                     return `
                       <div
                         class="relic-socket filled ${rel.colorClass}"
@@ -1146,9 +1216,9 @@ export class GameApp {
                     synergies.length > 0
                       ? synergies
                           .slice(0, 3)
-                          .map((s) => `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}">${FACTIONS[s.faction].name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`)
+                          .map((s) => `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}">${getFactionText(s.faction, lang).name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`)
                           .join('')
-                      : `<span class="synergy-chip">No Tier 2+ Faction Synergy yet</span>`
+                      : `<span class="synergy-chip">${ui.noSynergyYet}</span>`
                   }
                 </div>
               </div>
@@ -1163,53 +1233,60 @@ export class GameApp {
                         );
                         const awakeUnlocked = (this.meta.upgrades['dormant_power'] ?? 0) > 0;
                         const awakeNames = selectedUnit.awakenings
-                          .map((id) => AWAKENING_CARDS.find((c) => c.id === id)?.name ?? id);
+                          .map((id) => getAwakeningText(id, lang).name);
                         const awakeText = !awakeUnlocked
-                          ? 'Dormant Power locked'
+                          ? ui.awakeDormantLocked
                           : selectedDef.tier < 3
-                            ? 'Unlocks at Tier 3+'
+                            ? ui.awakeUnlockTier3
                             : awakeNames.length > 0
                               ? awakeNames.join(', ')
-                              : 'Ready Lv.30/60/100';
+                              : ui.awakeReady;
                         const promoDisplay =
                           selectedDef.tier >= 5 || selectedUnit.promoGoal <= 0
-                            ? '<strong style="color:#67e8f9;">MAX TIER</strong>'
-                            : `Promo ${selectedUnit.promoXp}/${selectedUnit.promoGoal}`;
+                            ? `<strong style="color:#67e8f9;">${ui.maxTier}</strong>`
+                            : `${ui.promoLabel} ${selectedUnit.promoXp}/${selectedUnit.promoGoal}`;
+                        const selGradeLabel = getGradeLabel(selectedDef.grade, selectedDef.tier, lang);
+                        const selFactionName = selectedDef.faction
+                          ? getFactionText(selectedDef.faction, lang).name
+                          : ui.wildcard;
                         return `
                   <div class="inspector-head">
                     <img class="pixel-img portrait-frame" src="./${selectedDef.assets.portrait}" alt="${selectedDef.name}" width="32" height="32" />
                     <div class="inspector-meta">
                       <div class="card-title">
-                        <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} [T${selectedDef.tier} ${(selectedRarity?.label ?? selectedDef.grade).toUpperCase()}]</span>
-                        <span>${selectedDef.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'WILDCARD'}</span>
+                        <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} [T${selectedDef.tier} ${selGradeLabel}]</span>
+                        <span>${getClassName(selectedDef.class, lang)} | ${selFactionName}</span>
                       </div>
                       <div class="inspector-stats">
-                        <span>Absorb Lv.${selectedUnit.absorbLv} | ${promoDisplay} | Imp ${selectedUnit.imprints.length}/${impMax}</span>
+                        <span>${ui.absorbLv}${selectedUnit.absorbLv} | ${promoDisplay} | ${ui.impLabel} ${selectedUnit.imprints.length}/${impMax}</span>
                         <span>HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} | ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | CRIT ${Math.round(selectedStats.crit * 100)}%</span>
-                        <span class="insp-sub">Imp: ${
+                        <span class="insp-sub">${ui.impLabel}: ${
                           selectedUnit.imprints.length > 0
                             ? selectedUnit.imprints
                                 .map((id) => {
                                   const imp = IMPRINTS_BY_ID[id];
-                                  return imp ? `<span style="color:${imp.color};">${imp.name}</span>` : id;
+                                  if (!imp) return id;
+                                  const impLoc = getImprintText(id, lang);
+                                  const impRar = getImprintRarityLabel(imp.tier, lang);
+                                  return `<span style="color:${imp.color};" title="${impLoc.desc}">${impLoc.name} [${impRar}]</span>`;
                                 })
                                 .join(', ')
-                            : 'None'
-                        } | Awake: ${awakeText}</span>
+                            : ui.none
+                        } | ${ui.awakeLabel}: ${awakeText}</span>
                       </div>
                     </div>
                   </div>
                   <div class="inspector-actions">
                     <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
-                      ${selectedUnit.locked ? 'LOCKED [L]' : 'LOCK [L]'}
+                      ${selectedUnit.locked ? ui.lockedBtn : ui.lockBtn}
                     </button>
-                    <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
-                      ABSORB ALL
+                    <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || pendingBlocked || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
+                      ${ui.absorbAllBtn}
                     </button>
                   </div>
                 `;
                       })()
-                    : `<div class="tray-empty">Tap or spin a unit on the battlefield to inspect stats, lock, or absorb duplicates.</div>`
+                    : `<div class="tray-empty">${ui.inspectorEmpty}</div>`
                 }
               </div>
             </div>
@@ -1232,6 +1309,8 @@ export class GameApp {
 
   private renderModals(): string {
     const run = this.run;
+    const lang = this.lang;
+    const ui = getUiStrings(lang);
 
     // Priority blocking gameplay choices (Core Draft / Imprint / Promotion / Awakening)
     if (run?.pendingCoreDraft) {
@@ -1239,18 +1318,19 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Core Draft">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">CORE DRAFT: CHOOSE 1 OF 3</h2>
+              <h2 class="modal-title">${ui.coreDraftTitle}</h2>
             </div>
             <div class="choice-grid">
               ${run.pendingCoreDraft
-                .map(
-                  (c) => `
+                .map((c) => {
+                  const cText = getCoreText(c.id, lang);
+                  return `
                 <button type="button" class="choice-card" data-action="pick-core" data-id="${c.id}">
-                  <span class="choice-card-title">${c.name} (${c.category.toUpperCase()})</span>
-                  <span class="choice-card-desc">${c.description}</span>
+                  <span class="choice-card-title">${cText.name} (${getCoreCategoryLabel(c.category, lang)})</span>
+                  <span class="choice-card-desc">${cText.desc}</span>
                 </button>
-              `
-                )
+              `;
+                })
                 .join('')}
             </div>
           </div>
@@ -1263,19 +1343,20 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Promotion">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">CHOOSE PROMOTION BRANCH</h2>
+              <h2 class="modal-title">${ui.promoChoiceTitle}</h2>
             </div>
             <div class="choice-grid">
               ${run.pendingPromotion.options
                 .map((optId) => {
                   const def = this.catalog.alliesById[optId];
-                  const fac = def?.faction ? FACTIONS[def.faction] : null;
+                  const fac = def?.faction ? getFactionText(def.faction, lang) : null;
                   const rar = def ? getRarityDisplay(def.grade, def.tier) : RARITY_BY_TIER[2];
+                  const gLabel = def ? getGradeLabel(def.grade, def.tier, lang) : rar.label;
                   return `
                     <button type="button" class="choice-card" data-action="pick-promo" data-id="${optId}">
                       <span class="choice-card-title" style="color:${rar.cssColor};">${def?.name ?? optId}</span>
                       <span class="choice-card-desc">
-                        Tier ${def?.tier ?? 2} ${rar.label} ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
+                        T${def?.tier ?? 2} ${gLabel} ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
                         ${fac ? `(${fac.summary})` : ''}
                       </span>
                     </button>
@@ -1290,21 +1371,23 @@ export class GameApp {
 
     if (run?.pendingImprint) {
       const imp = IMPRINTS_BY_ID[run.pendingImprint.imprintId];
+      const impText = getImprintText(run.pendingImprint.imprintId, lang);
+      const impRar = imp ? ` [${getImprintRarityLabel(imp.tier, lang)}]` : '';
       return `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Imprint Inherit or Convert">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">IMPRINT FOUND: ${imp?.name ?? run.pendingImprint.imprintId}</h2>
+              <h2 class="modal-title">${ui.imprintFoundTitle(`${impText.name}${impRar}`)}</h2>
             </div>
-            <p style="margin:0; font-size:12px;">${imp?.description ?? ''}</p>
+            <p style="margin:0; font-size:12px;">${impText.desc}</p>
             <div class="choice-grid">
               <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="graft" ${!run.pendingImprint.canGraft ? 'disabled' : ''}>
-                <span class="choice-card-title">GRAFT IMPRINT</span>
-                <span class="choice-card-desc">${run.pendingImprint.canGraft ? 'Equip this passive trait into an open Imprint slot.' : 'Imprint slots full or duplicate.'}</span>
+                <span class="choice-card-title">${ui.graftTitle}</span>
+                <span class="choice-card-desc">${run.pendingImprint.canGraft ? ui.graftDescOk : ui.graftDescFull}</span>
               </button>
               <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="convert">
-                <span class="choice-card-title">CONVERT (+${run.pendingImprint.convertBonusLv} ABSORB LV)</span>
-                <span class="choice-card-desc">Convert into pure Absorb Levels instead.</span>
+                <span class="choice-card-title">${ui.convertTitle(run.pendingImprint.convertBonusLv)}</span>
+                <span class="choice-card-desc">${ui.convertDesc}</span>
               </button>
             </div>
           </div>
@@ -1317,18 +1400,19 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Awakening">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">DORMANT POWER AWAKENING (LV ${run.pendingAwakening.threshold})</h2>
+              <h2 class="modal-title">${ui.awakeningTitle(run.pendingAwakening.threshold)}</h2>
             </div>
             <div class="choice-grid">
               ${run.pendingAwakening.options
-                .map(
-                  (card) => `
+                .map((card) => {
+                  const aText = getAwakeningText(card.id, lang);
+                  return `
                 <button type="button" class="choice-card" data-action="pick-awakening" data-id="${card.id}">
-                  <span class="choice-card-title">${card.name}</span>
-                  <span class="choice-card-desc">${card.description}</span>
+                  <span class="choice-card-title">${aText.name}</span>
+                  <span class="choice-card-desc">${aText.desc}</span>
                 </button>
-              `
-                )
+              `;
+                })
                 .join('')}
             </div>
           </div>
@@ -1341,21 +1425,25 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Campaign Hub">
           <div class="modal-box">
             <div class="modal-header">
-              <h1 class="modal-title" style="font-size:15px;">SLOTBOUND PIXEL: EXPEDITION HUB</h1>
-              <span class="stat-chip gold">ORIGINITE: ${this.meta.originite}</span>
+              <h1 class="modal-title" style="font-size:15px;">${ui.hubTitle}</h1>
+              <div class="top-group">
+                <button type="button" class="top-btn" data-action="toggle-lang" aria-label="Switch language TH or EN">${lang === 'th' ? 'TH' : 'EN'}</button>
+                <span class="stat-chip gold">${lang === 'th' ? `ออริจิไนต์: ${this.meta.originite}` : `ORIGINITE: ${this.meta.originite}`}</span>
+              </div>
             </div>
             <div style="font-size:12px; color:var(--text-muted);">
-              Spin the 3x3 slot machine to summon your army, Absorb duplicates into carries, and survive fatal Judgment & Boss Waves.
+              ${ui.hubIntro}
             </div>
             <div class="choice-grid">
               ${STAGES.map((st) => {
+                const stText = getStageText(st.id, lang);
                 const unlocked = this.meta.unlockedStages.includes(st.id);
                 const selected = this.selectedStage === st.id;
                 const best = this.meta.bestWaveByStage[st.id] ?? 0;
                 return `
                   <button type="button" class="choice-card ${selected ? 'selected' : ''}" data-action="select-stage" data-id="${st.id}" ${!unlocked ? 'disabled' : ''}>
-                    <span class="choice-card-title">${st.name} ${unlocked ? '' : '(LOCKED)'}</span>
-                    <span class="choice-card-desc">${st.subtitle} | Best Wave: ${best}</span>
+                    <span class="choice-card-title">${stText.name} ${unlocked ? '' : ui.lockedTag}</span>
+                    <span class="choice-card-desc">${stText.subtitle} | ${ui.bestWave(best)}</span>
                   </button>
                 `;
               }).join('')}
@@ -1365,17 +1453,17 @@ export class GameApp {
                 .map(
                   (d) => `
                 <button type="button" class="${this.selectedDifficulty === d ? 'toggle-active' : ''}" data-action="select-diff" data-diff="${d}">
-                  ${d.toUpperCase()}
+                  ${getDifficultyLabel(d, lang)}
                 </button>
               `
                 )
                 .join('')}
             </div>
             <div class="top-group" style="justify-content:flex-end;">
-              <button type="button" data-action="open-meta">META TREE (${this.meta.originite} ORIGINITE)</button>
-              <button type="button" data-action="open-settings">SETTINGS</button>
-              ${run && (run.phase === 'prep' || run.phase === 'combat') ? `<button type="button" data-action="close-modal">RESUME RUN</button>` : ''}
-              <button type="button" class="spin-btn" style="min-height:44px; padding:8px 16px;" data-action="start-run">START NEW RUN</button>
+              <button type="button" data-action="open-meta">${ui.metaTreeBtn(this.meta.originite)}</button>
+              <button type="button" data-action="open-settings">${ui.settingsBtnModal}</button>
+              ${run && (run.phase === 'prep' || run.phase === 'combat') ? `<button type="button" data-action="close-modal">${ui.resumeRunBtn}</button>` : ''}
+              <button type="button" class="spin-btn" style="min-height:44px; padding:8px 16px;" data-action="start-run">${ui.startNewRunBtn}</button>
             </div>
           </div>
         </div>
@@ -1387,25 +1475,26 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Originite Upgrade Tree">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">ORIGINITE UPGRADE TREE</h2>
+              <h2 class="modal-title">${ui.metaTitle}</h2>
               <div class="top-group">
-                <span class="stat-chip gold">ORIGINITE: ${this.meta.originite}</span>
-                <button type="button" data-action="close-modal">CLOSE</button>
+                <span class="stat-chip gold">${lang === 'th' ? `ออริจิไนต์: ${this.meta.originite}` : `ORIGINITE: ${this.meta.originite}`}</span>
+                <button type="button" data-action="close-modal">${ui.close}</button>
               </div>
             </div>
             <div class="choice-grid">
               ${META_TREE.map((node) => {
+                const nText = getMetaNodeText(node.id, lang);
                 const rank = this.meta.upgrades[node.id] ?? 0;
                 const reqOk = !node.requires || (this.meta.upgrades[node.requires] ?? 0) > 0;
-                const reqNode = node.requires ? META_TREE.find((m) => m.id === node.requires) : null;
+                const reqName = node.requires ? getMetaNodeText(node.requires, lang).name : '';
                 const maxed = rank >= node.maxRank;
                 const cost = node.cost + rank * 3;
                 const canBuy = reqOk && !maxed && this.meta.originite >= cost;
                 return `
                   <button type="button" class="choice-card" data-action="buy-meta" data-id="${node.id}" ${!canBuy ? 'disabled' : ''}>
-                    <span class="choice-card-title">${node.name} (${rank}/${node.maxRank})</span>
-                    <span class="choice-card-desc">${node.description}${!reqOk ? ` Requires: ${reqNode?.name ?? node.requires}` : ''}</span>
-                    <span style="font-size:11px; color:var(--gold-hi);">${maxed ? 'MAXED' : `COST: ${cost} Originite`}</span>
+                    <span class="choice-card-title">${nText.name} (${rank}/${node.maxRank})</span>
+                    <span class="choice-card-desc">${nText.desc}${!reqOk ? ` (${ui.requiresPrefix}: ${reqName})` : ''}</span>
+                    <span style="font-size:11px; color:var(--gold-hi);">${maxed ? ui.maxedLabel : ui.costOriginite(cost)}</span>
                   </button>
                 `;
               }).join('')}
@@ -1420,16 +1509,16 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Ban Stamp">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">BAN STAMP: EXCLUDE 1 SYMBOL</h2>
-              <button type="button" data-action="close-modal">CLOSE</button>
+              <h2 class="modal-title">${ui.banModalTitle}</h2>
+              <button type="button" data-action="close-modal">${ui.close}</button>
             </div>
             <div class="choice-grid">
               ${ALL_SYMBOLS.filter((s) => s !== 'jester')
                 .map(
                   (sym) => `
                 <button type="button" class="choice-card ${run.bannedSymbol === sym ? 'selected' : ''}" data-action="set-ban" data-sym="${sym}">
-                  <span class="choice-card-title">${CLASS_NAMES[sym]}</span>
-                  <span class="choice-card-desc">${run.bannedSymbol === sym ? 'CURRENTLY BANNED' : 'Click to ban from slot reels'}</span>
+                  <span class="choice-card-title">${getClassName(sym, lang)}</span>
+                  <span class="choice-card-desc">${run.bannedSymbol === sym ? ui.currentlyBanned : ui.clickToBan}</span>
                 </button>
               `
                 )
@@ -1446,34 +1535,40 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Settings">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">SETTINGS</h2>
-              <button type="button" data-action="close-modal">CLOSE</button>
+              <h2 class="modal-title">${ui.settingsTitle}</h2>
+              <button type="button" data-action="close-modal">${ui.close}</button>
             </div>
             <div class="settings-row">
-              <label for="rng-master">Master Volume (<span data-setting-val="masterVolume">${Math.round(s.masterVolume * 100)}%</span>)</label>
+              <span>${ui.languageRow}</span>
+              <button type="button" data-action="toggle-lang" class="toggle-active">
+                ${lang === 'th' ? 'ภาษาไทย (TH)' : 'English (EN)'}
+              </button>
+            </div>
+            <div class="settings-row">
+              <label for="rng-master">${ui.masterVol} (<span data-setting-val="masterVolume">${Math.round(s.masterVolume * 100)}%</span>)</label>
               <input id="rng-master" type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" data-setting="masterVolume" />
             </div>
             <div class="settings-row">
-              <label for="rng-sfx">SFX Volume (<span data-setting-val="sfxVolume">${Math.round(s.sfxVolume * 100)}%</span>)</label>
+              <label for="rng-sfx">${ui.sfxVol} (<span data-setting-val="sfxVolume">${Math.round(s.sfxVolume * 100)}%</span>)</label>
               <input id="rng-sfx" type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" data-setting="sfxVolume" />
             </div>
             <div class="settings-row">
-              <label for="rng-music">Music Volume (<span data-setting-val="musicVolume">${Math.round(s.musicVolume * 100)}%</span>)</label>
+              <label for="rng-music">${ui.musicVol} (<span data-setting-val="musicVolume">${Math.round(s.musicVolume * 100)}%</span>)</label>
               <input id="rng-music" type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" data-setting="musicVolume" />
             </div>
             <div class="settings-row">
-              <label for="rng-shake">Camera Shake (<span data-setting-val="shakeStrength">${Math.round(s.shakeStrength * 100)}%</span>)</label>
+              <label for="rng-shake">${ui.camShake} (<span data-setting-val="shakeStrength">${Math.round(s.shakeStrength * 100)}%</span>)</label>
               <input id="rng-shake" type="range" min="0" max="1" step="0.05" value="${s.shakeStrength}" data-setting="shakeStrength" />
             </div>
             <div class="settings-row">
-              <span>Reduce Screen Flashes</span>
+              <span>${ui.reduceFlash}</span>
               <button type="button" data-action="toggle-flash" class="${s.reduceFlash ? 'toggle-active' : ''}">
-                ${s.reduceFlash ? 'ON' : 'OFF'}
+                ${s.reduceFlash ? ui.on : ui.off}
               </button>
             </div>
             <div class="settings-row" style="border-top:2px solid var(--panel-light); padding-top:12px;">
-              <span>Reset Local Save Data</span>
-              <button type="button" style="border-color:var(--crimson); background:#7f1d1d;" data-action="reset-save">RESET SAVE</button>
+              <span>${ui.resetSaveLabel}</span>
+              <button type="button" style="border-color:var(--crimson); background:#7f1d1d;" data-action="reset-save">${ui.resetSaveBtn}</button>
             </div>
           </div>
         </div>
@@ -1485,22 +1580,22 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Run Summary">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">${run.runResult.won ? 'VICTORY!' : 'DEFEAT'}</h2>
+              <h2 class="modal-title">${run.runResult.won ? ui.victoryTitle : ui.defeatTitle}</h2>
             </div>
-            <p style="margin:0; font-size:13px;">${run.runResult.reason}</p>
+            <p style="margin:0; font-size:13px;">${localizeReason(run.runResult.reason, lang)}</p>
             <div class="top-group">
-              <span class="stat-chip">Waves Cleared: ${run.runResult.wavesCleared}/${run.maxWaves}</span>
-              <span class="stat-chip gold">Originite Earned: +${run.runResult.originiteEarned}</span>
+              <span class="stat-chip">${ui.wavesClearedStat(run.runResult.wavesCleared, run.maxWaves)}</span>
+              <span class="stat-chip gold">${ui.originiteEarnedStat(run.runResult.originiteEarned)}</span>
             </div>
             <div class="top-group" style="justify-content:flex-end;">
-              <button type="button" data-action="open-meta">UPGRADE TREE</button>
-              <button type="button" data-action="open-hub">STAGE HUB</button>
+              <button type="button" data-action="open-meta">${ui.upgradeTreeBtn}</button>
+              <button type="button" data-action="open-hub">${ui.stageHubBtn}</button>
               ${
                 run.runResult.won && !run.endlessMode
-                  ? `<button type="button" style="border-color:var(--prism); background:#164e63;" data-action="enter-endless">ENTER ENDLESS MODE</button>`
+                  ? `<button type="button" style="border-color:var(--prism); background:#164e63;" data-action="enter-endless">${ui.enterEndlessBtn}</button>`
                   : ''
               }
-              <button type="button" class="spin-btn" style="min-height:44px;" data-action="start-run">RETRY STAGE</button>
+              <button type="button" class="spin-btn" style="min-height:44px;" data-action="start-run">${ui.retryStageBtn}</button>
             </div>
           </div>
         </div>
@@ -1510,18 +1605,29 @@ export class GameApp {
     if (this.activeModal === 'book') {
       const classes: ClassId[] = ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'];
       const bookOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
+      const luckLv = run?.slotLuckLv ?? 0;
+      const luckMaxed = luckLv >= MAX_SLOT_LUCK_LV;
+      const nextBookOdds =
+        run && !luckMaxed
+          ? computeSummonOdds({ ...run, slotLuckLv: luckLv + 1 }, this.meta, 1)
+          : null;
+      const fmtDelta = (d: number, digits: number) => `${d >= 0 ? '+' : ''}${d.toFixed(digits)}%`;
+      const deltaBookText =
+        bookOdds && nextBookOdds
+          ? `T2 ${fmtDelta(nextBookOdds.uncommon - bookOdds.uncommon, 1)} | T3 ${fmtDelta(nextBookOdds.rare - bookOdds.rare, 1)} | T4 ${fmtDelta(nextBookOdds.legendary - bookOdds.legendary, 2)} | T5 ${fmtDelta(nextBookOdds.prism - bookOdds.prism, 2)}`
+          : '';
       const selectedUnits = this.catalog.allies.filter((u) => u.class === this.selectedBookClass);
 
       return `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Collection Book">
           <div class="modal-box book-modal">
             <div class="modal-header">
-              <h2 class="modal-title">COLLECTION BOOK &amp; RARITY PAYTABLE</h2>
-              <button type="button" data-action="close-modal">CLOSE</button>
+              <h2 class="modal-title">${ui.bookTitleModal}</h2>
+              <button type="button" data-action="close-modal">${ui.close}</button>
             </div>
             <div class="book-pages">
               <div class="book-page">
-                <h3 class="book-heading">7 SLOTBOUND CLASSES</h3>
+                <h3 class="book-heading">${ui.book7Classes}</h3>
                 <div class="book-class-list">
                   ${classes
                     .map((cls) => {
@@ -1530,11 +1636,11 @@ export class GameApp {
                       const isActive = this.selectedBookClass === cls;
                       return `
                         <button type="button" class="book-class-btn ${isActive ? 'active' : ''}" data-action="select-book-class" data-cls="${cls}">
-                          <img class="pixel-img" src="${this.slotIcons[cls] ?? ''}" alt="${CLASS_NAMES[cls]}" width="26" height="26" />
+                          <img class="pixel-img" src="${this.slotIcons[cls] ?? ''}" alt="${getClassName(cls, lang)}" width="26" height="26" />
                           <img class="pixel-img" src="./${starter.assets.portrait}" alt="${starter.name}" width="26" height="26" />
                           <div style="min-width:0; flex:1;">
-                            <strong>${CLASS_NAMES[cls]}</strong>
-                            <div class="book-sub">${starter.role.toUpperCase()} | ${clsCount} UNITS</div>
+                            <strong>${getClassName(cls, lang)}</strong>
+                            <div class="book-sub">${getRoleLabel(starter.role, lang)} | ${ui.unitsCount(clsCount)}</div>
                           </div>
                         </button>
                       `;
@@ -1542,14 +1648,15 @@ export class GameApp {
                     .join('')}
                 </div>
                 <div class="book-odds-box">
-                  <div style="font-family:var(--font-pixel); font-size:8px; color:var(--gold-hi); margin-bottom:4px;">LIVE SUMMON RATES${run ? ` (LUCK Lv.${run.slotLuckLv}/${MAX_SLOT_LUCK_LV})` : ''}</div>
-                  <div><span style="color:#e2e8f0;">Normal / Common (T1): ${bookOdds ? bookOdds.common.toFixed(2) : '81.88'}%</span> | <span style="color:#4ade80;">Advanced / Uncommon (T2): ${bookOdds ? bookOdds.uncommon.toFixed(2) : '15.00'}%</span></div>
-                  <div><span style="color:#c084fc;">Rare (T3): ${bookOdds ? bookOdds.rare.toFixed(2) : '3.00'}%</span> | <span style="color:#fbbf24;">Legendary (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
-                  <div><span style="color:#67e8f9;">Prism (T5): ${bookOdds ? bookOdds.prism.toFixed(2) : '0.02'}% (Guaranteed on 9-cell Jackpot!)</span></div>
+                  <div style="font-family:var(--font-pixel); font-size:9px; color:var(--gold-hi); margin-bottom:4px;">${ui.liveSummonRates}${run ? ` (Lv.${luckLv}/${MAX_SLOT_LUCK_LV})` : ''}</div>
+                  <div><span style="color:#e2e8f0;">${getGradeLabel('normal', 1, lang)} (T1): ${bookOdds ? bookOdds.common.toFixed(2) : '81.88'}%</span> | <span style="color:#4ade80;">${getGradeLabel('advanced', 2, lang)} (T2): ${bookOdds ? bookOdds.uncommon.toFixed(2) : '15.00'}%</span></div>
+                  <div><span style="color:#c084fc;">${getGradeLabel('rare', 3, lang)} (T3): ${bookOdds ? bookOdds.rare.toFixed(2) : '3.00'}%</span> | <span style="color:#fbbf24;">${getGradeLabel('legendary', 4, lang)} (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
+                  <div><span style="color:#67e8f9;">${getGradeLabel('prism', 5, lang)} (T5): ${bookOdds ? bookOdds.prism.toFixed(2) : '0.02'}% ${ui.prismJackpotNote}</span></div>
+                  ${nextBookOdds ? `<div style="margin-top:3px; color:#bae6fd; font-size:9px;">${ui.nextLuckNote(luckLv + 1, deltaBookText)}</div>` : ''}
                 </div>
               </div>
               <div class="book-page">
-                <h3 class="book-heading">${CLASS_NAMES[this.selectedBookClass].toUpperCase()} TREE (TIER 1-5)</h3>
+                <h3 class="book-heading">${ui.treeHeading(getClassName(this.selectedBookClass, lang))}</h3>
                 <div class="book-roster-scroll">
                   ${RARITY_TIER_ORDER.map((tier) => {
                     const tierInfo = RARITY_BY_TIER[tier];
@@ -1558,7 +1665,7 @@ export class GameApp {
                     return `
                       <div class="book-tier-group">
                         <div class="book-tier-header" style="color:${tierInfo.cssColor};">
-                          ${tierInfo.label.toUpperCase()} (TIER ${tier} | ${tierUnits.length})
+                          ${ui.tierRowLabel(getGradeLabel(tierInfo.id, tier, lang), tier, tierUnits.length)}
                         </div>
                         <div class="book-unit-grid">
                           ${tierUnits
@@ -1568,7 +1675,7 @@ export class GameApp {
                               <img class="pixel-img" src="./${u.assets.portrait}" alt="${u.name}" width="26" height="26" />
                               <div style="min-width:0;">
                                 <div class="book-unit-name" style="color:${tierInfo.cssColor};">${u.name}</div>
-                                <div class="book-unit-meta">${u.faction ? FACTIONS[u.faction].name : 'Wildcard'} | HP ${u.base_stats.hp} | ATK ${u.base_stats.atk}</div>
+                                <div class="book-unit-meta">${u.faction ? getFactionText(u.faction, lang).name : ui.wildcard} | HP ${u.base_stats.hp} | ATK ${u.base_stats.atk}</div>
                               </div>
                             </div>
                           `
@@ -1580,7 +1687,7 @@ export class GameApp {
                   }).join('')}
                 </div>
                 <p class="book-copy" style="margin-top:8px; margin-bottom:0;">
-                  Match 3 across 8 paylines (Jester = Wildcard) to roll from Common to Prism. Drag units onto carries or tap <strong>ABSORB ALL</strong> to promote &amp; unlock Awakenings (LV 30/60/100). Judgment Waves: 5/15/25. Bosses: 10/20/30.
+                  ${ui.bookBottomTip}
                 </p>
               </div>
             </div>
@@ -1595,19 +1702,20 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Faction Synergies">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">10 FACTION SYNERGIES (TIER 2+ UNITS)</h2>
-              <button type="button" data-action="close-modal">CLOSE</button>
+              <h2 class="modal-title">${ui.synTitle}</h2>
+              <button type="button" data-action="close-modal">${ui.close}</button>
             </div>
             <div class="choice-grid">
               ${Object.values(FACTIONS)
                 .map((f) => {
+                  const fText = getFactionText(f.id, lang);
                   const s = synMap.get(f.id);
                   const cnt = s?.count ?? 0;
                   const tier = s?.activeTier ?? 0;
                   return `
                     <div class="choice-card ${tier > 0 ? 'selected' : ''}" style="min-height:74px;">
-                      <span class="choice-card-title">${f.name.toUpperCase()} (${cnt} | T${tier})</span>
-                      <span class="choice-card-desc">${f.summary}</span>
+                      <span class="choice-card-title">${fText.name} (${cnt} | T${tier})</span>
+                      <span class="choice-card-desc">${fText.summary}</span>
                     </div>
                   `;
                 })
@@ -1649,6 +1757,9 @@ export class GameApp {
           case 'toggle-speed':
             this.toggleSpeed();
             break;
+          case 'toggle-lang':
+            this.toggleLanguage();
+            break;
           case 'toggle-auto':
             this.toggleAutoWave();
             break;
@@ -1661,7 +1772,7 @@ export class GameApp {
               this.run.runResult = null;
               this.activeModal = 'none';
               this.sound.playPromote();
-              this.showToast('ENDLESS MODE ACTIVATED! Push past Wave ' + this.run.maxWaves + '!');
+              this.showToast(getUiStrings(this.lang).toastEndless(this.run.maxWaves));
               this.render();
               this.scene?.syncFromBridge();
             }
@@ -1697,12 +1808,14 @@ export class GameApp {
           case 'upgrade-luck':
             if (this.run) {
               const res = upgradeSlotLuck(this.run);
+              const ui = getUiStrings(this.lang);
               if (res.ok) {
                 this.sound.playPromote();
+                this.showToast(ui.toastLuckUp(this.run.slotLuckLv));
               } else {
                 this.sound.playUiClick();
+                this.showToast(localizeReason(res.message, this.lang));
               }
-              this.showToast(res.message);
               this.render();
             }
             break;
@@ -1729,9 +1842,25 @@ export class GameApp {
             break;
           case 'buy-offer':
             if (this.run && btn.dataset.id) {
+              const offer = this.run.shopOffers.find((o) => o.offerId === btn.dataset.id);
               const r = buyShopOffer(this.run, btn.dataset.id, this.meta, this.catalog);
-              this.sound.playCoin();
-              this.showToast(r.message);
+              const ui = getUiStrings(this.lang);
+              const itemDef = offer ? ITEMS_BY_ID[offer.itemId] : null;
+              if (r.ok && itemDef) {
+                this.sound.playCoin();
+                const locName = getItemText(itemDef.id, this.lang).name;
+                if (itemDef.kind === 'manual' && itemDef.manualClass) {
+                  const lv = this.run.manuals?.[itemDef.manualClass] ?? 1;
+                  this.showToast(ui.toastShopUpgraded(locName, lv));
+                } else if (itemDef.kind === 'instant') {
+                  this.showToast(ui.toastShopActivated(locName));
+                } else {
+                  this.showToast(ui.toastShopPurchased(locName));
+                }
+              } else {
+                this.sound.playUiClick();
+                this.showToast(localizeReason(r.message, this.lang));
+              }
               this.render();
               this.scene?.syncFromBridge();
             }
@@ -1745,9 +1874,16 @@ export class GameApp {
           case 'use-item':
             if (this.run) {
               const idx = Number(btn.dataset.idx ?? -1);
+              const usedId = this.run.items[idx];
               const r = useInventoryItem(this.run, idx, this.meta, this.catalog);
-              this.sound.playAbsorb();
-              this.showToast(r.message);
+              const ui = getUiStrings(this.lang);
+              if (r.ok && usedId) {
+                this.sound.playAbsorb();
+                this.showToast(ui.toastItemUsed(getItemText(usedId, this.lang).name));
+              } else {
+                this.sound.playUiClick();
+                this.showToast(localizeReason(r.message, this.lang));
+              }
               if (r.summoned) {
                 this.triggerSummonPresentation([r.summoned], r.summoned.tier >= 5);
               }
@@ -1804,7 +1940,7 @@ export class GameApp {
                 this.sound.playPromote();
                 this.render();
               } else if (res.reason) {
-                this.showToast(res.reason);
+                this.showToast(localizeReason(res.reason, this.lang));
               }
             }
             break;
@@ -1817,8 +1953,9 @@ export class GameApp {
             break;
           case 'reset-save':
             this.meta = resetMetaSave();
+            document.documentElement.lang = this.lang;
             this.sound.applySettings(this.meta.settings);
-            this.showToast('Save data reset.');
+            this.showToast(getUiStrings(this.lang).toastResetSave);
             this.render();
             break;
         }

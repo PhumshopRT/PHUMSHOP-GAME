@@ -39,6 +39,8 @@ export type StageId =
   | 'crimson_hell'
   | 'split_space';
 
+export type Language = 'th' | 'en';
+
 export type UnitRole = 'tank' | 'ranged' | 'reach' | 'mage' | 'healer' | 'charger' | 'assassin' | 'wildcard';
 export type AttackType = 'melee' | 'ranged' | 'magic' | 'heal';
 
@@ -391,6 +393,7 @@ export interface UserSettings {
   shakeStrength: number;
   reduceFlash: boolean;
   battleSpeed: 1 | 2;
+  language: Language;
 }
 
 export interface MetaSaveV1 {
