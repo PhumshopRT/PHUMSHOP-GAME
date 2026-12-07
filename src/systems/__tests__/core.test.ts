@@ -7,17 +7,34 @@ import {
   WALK_MIN_Y
 } from '../../data/arenaBounds';
 import { getRosterCatalog } from '../../data/fallbackRoster';
-import { IMPRINTS } from '../../data/imprints';
+import { AWAKENING_CARDS, IMPRINTS } from '../../data/imprints';
+import { META_TREE } from '../../data/metaTree';
+import {
+  computeAbsorbGain,
+  computePromoXpGain,
+  DONOR_ABSORB_BONUS_BY_TIER,
+  getGradeForTier,
+  getImprintSlotsForTier,
+  getPromoGoalForTier,
+  IMPRINT_SLOTS_BY_TIER,
+  PROMO_GOAL_BY_TIER,
+  TIER_GRADE_MAP
+} from '../../data/progression';
+import { getRarityDisplay, RARITY_BY_GRADE } from '../../data/rarities';
 import {
   absorbSingleUnit,
+  checkAwakeningTrigger,
   computeFactionSynergies,
   computeUnitStats,
   holdToAbsorbUnlocked,
-  resolveImprintDecision
+  resolveAwakeningDecision,
+  resolveImprintDecision,
+  resolvePromotionDecision
 } from '../ArmySystem';
 import { createWaveRuntime, stepCombatSim } from '../CombatSim';
 import {
   buildShopOffers,
+  buyMetaUpgrade,
   buyShopOffer,
   createNewRun,
   rerollShop,
@@ -31,7 +48,9 @@ import {
   createUnitInstance,
   evaluatePaylines,
   executeSpin,
+  getSlotLuckUpgradeCost,
   getSpinCost,
+  MAX_SLOT_LUCK_LV,
   nudgeColumn,
   rollSummonTier
 } from '../SlotEngine';
@@ -377,5 +396,180 @@ describe('Slotbound Pixel Core Simulation', () => {
     expect(run.shopOffers.length).toBe(3);
     expect(run.shopRerollCost).toBe(2);
     expect(buildShopOffers(() => 0.3).length).toBe(3);
+  });
+
+  it('enforces all 155 canonical roster units, Grade-to-Tier mappings, Imprint slots, and Tier 5 cap', () => {
+    expect(catalog.allies.length).toBe(155);
+    expect(TIER_GRADE_MAP).toEqual({
+      1: 'normal',
+      2: 'advanced',
+      3: 'rare',
+      4: 'legendary',
+      5: 'prism'
+    });
+    expect(IMPRINT_SLOTS_BY_TIER).toEqual({ 1: 1, 2: 1, 3: 2, 4: 2, 5: 3 });
+    expect(PROMO_GOAL_BY_TIER).toEqual({ 1: 3, 2: 5, 3: 8, 4: 12, 5: 0 });
+
+    const counts: Record<string, number> = {};
+    for (const u of catalog.allies) {
+      counts[u.class] = (counts[u.class] ?? 0) + 1;
+      expect(u.grade).toBe(getGradeForTier(u.tier));
+      expect(u.imprint_slots).toBe(getImprintSlotsForTier(u.tier));
+      const rar = RARITY_BY_GRADE[getGradeForTier(u.tier)];
+      expect(getRarityDisplay(u.grade, u.tier).label).toBe(rar.label);
+
+      for (const targetId of u.promotes_to) {
+        expect(catalog.alliesById[targetId]).toBeDefined();
+      }
+      if (u.tier === 5) {
+        expect(u.promotes_to.length).toBe(0);
+        expect(getPromoGoalForTier(u.tier)).toBe(0);
+      }
+    }
+
+    expect(counts.warrior).toBe(25);
+    expect(counts.archer).toBe(25);
+    expect(counts.spearman).toBe(25);
+    expect(counts.mage).toBe(25);
+    expect(counts.cavalry).toBe(25);
+    expect(counts.duelist).toBe(25);
+    expect(counts.jester).toBe(5);
+  });
+
+  it('computes exact Absorb donor contributions, same-class bonus, Promotion XP, ATK/HP scaling, and multi-branch Promotion', () => {
+    const meta = createDefaultSave();
+    const run = createNewRun('open_forest', 'normal', meta, catalog, () => 0.5);
+
+    expect(DONOR_ABSORB_BONUS_BY_TIER).toEqual({ 1: 1, 2: 2, 3: 4, 4: 7, 5: 12 });
+    // Donor Tier 1..5 base (absorbLv=1) + different vs same class
+    expect(computeAbsorbGain(1, 1, false)).toBe(1);
+    expect(computeAbsorbGain(1, 1, true)).toBe(2);
+    expect(computeAbsorbGain(1, 2, false)).toBe(2);
+    expect(computeAbsorbGain(1, 3, false)).toBe(4);
+    expect(computeAbsorbGain(1, 4, false)).toBe(7);
+    expect(computeAbsorbGain(1, 5, false)).toBe(12);
+    // Donor with absorbLv 5, Tier 3, same class -> 5 + 4 - 1 + 1 = 9
+    expect(computeAbsorbGain(5, 3, true)).toBe(9);
+    // Promotion XP: ceil(gainedLv * 0.8)
+    expect(computePromoXpGain(1)).toBe(1);
+    expect(computePromoXpGain(2)).toBe(2);
+    expect(computePromoXpGain(4)).toBe(4);
+    expect(computePromoXpGain(9)).toBe(8);
+
+    // ATK & HP level scaling: ATK = 1 + (lv-1)*0.16, HP = 1 + (lv-1)*0.14
+    const recip = run.units[0];
+    const rDef = catalog.alliesById[recip.defId];
+    recip.absorbLv = 6; // +80% ATK, +70% HP
+    const scaledStats = computeUnitStats(recip, run, meta, catalog);
+    expect(scaledStats.atk).toBe(Math.round(rDef.base_stats.atk * (1 + 5 * 0.16)));
+    expect(scaledStats.maxHp).toBe(Math.round(rDef.base_stats.hp * (1 + 5 * 0.14)));
+
+    // Multi-branch Promotion on Tier 1 Warrior when promoXp >= 3
+    recip.absorbLv = 1;
+    recip.promoXp = 0;
+    const t2Arch = catalog.allies.find((u) => u.class === 'archer' && u.tier === 2)!;
+    const donor = createUnitInstance(t2Arch.id, catalog, 2, imprintIds, () => 0.99);
+    donor.absorbLv = 3; // gainedLv = 3 + 2 - 1 + 0 = 4 -> promoXp = ceil(4*0.8)=4 >= promoGoal(3)
+    run.units.push(donor);
+    const abRes = absorbSingleUnit(run, recip.uid, donor.uid, meta, catalog, () => 0.99);
+    expect(abRes.ok).toBe(true);
+    expect(abRes.gainedLv).toBe(4);
+    expect(recip.absorbLv).toBe(5);
+    expect(run.pendingPromotion).not.toBeNull();
+    expect(run.pendingPromotion!.options.length).toBeGreaterThan(1);
+
+    // Invalid promotion branch rejected, valid branch promotes cleanly
+    expect(resolvePromotionDecision(run, 'nonexistent_unit', meta, catalog)).toBe(false);
+    const chosenTarget = run.pendingPromotion!.options[0];
+    expect(resolvePromotionDecision(run, chosenTarget, meta, catalog)).toBe(true);
+    expect(run.pendingPromotion).toBeNull();
+    expect(recip.defId).toBe(chosenTarget);
+    expect(recip.promoXp).toBe(0);
+    expect(recip.promoGoal).toBe(5);
+    expect(recip.absorbLv).toBe(5);
+  });
+
+  it('enforces Imprint capacity limits, duplicate protection, Slot Luck cap/costs, Awakening thresholds, and Meta ranks', () => {
+    const meta = createDefaultSave();
+    const run = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+
+    // Imprint capacity & duplicate check on Tier 1 (max 1 slot)
+    const carry = run.units[0];
+    carry.imprints = ['aegis'];
+    const dupDonor = createUnitInstance(catalog.allies[0].id, catalog, 2, imprintIds, () => 0.99);
+    dupDonor.imprints = ['aegis'];
+    run.units.push(dupDonor);
+    absorbSingleUnit(run, carry.uid, dupDonor.uid, meta, catalog, () => 0.99);
+    expect(run.pendingImprint?.canGraft).toBe(false);
+    const lvBeforeConvert = carry.absorbLv;
+    resolveImprintDecision(run, 'graft', meta, catalog); // cannot graft -> converts instead!
+    expect(carry.imprints).toEqual(['aegis']);
+    expect(carry.absorbLv).toBe(lvBeforeConvert + 2);
+
+    // Slot Luck costs (120 + lv * 90) & Max Lv.8 + exact 100% odds sum
+    run.gold = 99999;
+    for (let lv = 0; lv < MAX_SLOT_LUCK_LV; lv++) {
+      expect(getSlotLuckUpgradeCost(run)).toBe(120 + lv * 90);
+      expect(upgradeSlotLuck(run).ok).toBe(true);
+      const odds = computeSummonOdds(run, meta, 1);
+      const total = Number(
+        (odds.common + odds.uncommon + odds.rare + odds.legendary + odds.prism).toFixed(2)
+      );
+      expect(total).toBe(100);
+    }
+    expect(run.slotLuckLv).toBe(MAX_SLOT_LUCK_LV);
+    expect(upgradeSlotLuck(run).ok).toBe(false);
+
+    // Awakening thresholds (30, 60, 100), Dormant Power requirement, threshold-matched options, and chaining
+    const t3Def = catalog.allies.find((u) => u.class === 'mage' && u.tier === 3)!;
+    const t3Unit = createUnitInstance(t3Def.id, catalog, 3, imprintIds, () => 0.99);
+    t3Unit.absorbLv = 105;
+    run.units.push(t3Unit);
+
+    // Dormant Power not unlocked -> no awakening trigger
+    meta.upgrades['dormant_power'] = 0;
+    checkAwakeningTrigger(run, t3Unit, meta, catalog);
+    expect(run.pendingAwakening).toBeNull();
+
+    // Unlock Dormant Power -> triggers 30 first with ONLY threshold 30 cards (2 cards)
+    meta.upgrades['dormant_power'] = 1;
+    checkAwakeningTrigger(run, t3Unit, meta, catalog);
+    expect(run.pendingAwakening?.threshold).toBe(30);
+    expect(run.pendingAwakening!.options.length).toBe(2);
+    expect(run.pendingAwakening!.options.every((c) => c.threshold === 30)).toBe(true);
+
+    // Reject wrong-threshold card during Lv.30 choice
+    const lv100Card = AWAKENING_CARDS.find((c) => c.threshold === 100)!;
+    expect(resolveAwakeningDecision(run, lv100Card.id, meta, catalog)).toBe(false);
+    expect(run.pendingAwakening?.threshold).toBe(30);
+
+    // Accept valid Lv.30 card -> automatically chains to Lv.60 (not skipped!)
+    const lv30Card = run.pendingAwakening!.options[0];
+    expect(resolveAwakeningDecision(run, lv30Card.id, meta, catalog)).toBe(true);
+    expect(t3Unit.awakenings).toContain(lv30Card.id);
+    expect(run.pendingAwakening?.threshold).toBe(60);
+    expect(run.pendingAwakening!.options.every((c) => c.threshold === 60)).toBe(true);
+
+    const lv60Card = run.pendingAwakening!.options[0];
+    expect(resolveAwakeningDecision(run, lv60Card.id, meta, catalog)).toBe(true);
+    expect(run.pendingAwakening?.threshold).toBe(100);
+    expect(run.pendingAwakening!.options.every((c) => c.threshold === 100)).toBe(true);
+
+    expect(resolveAwakeningDecision(run, lv100Card.id, meta, catalog)).toBe(true);
+    expect(run.pendingAwakening).toBeNull();
+    expect(t3Unit.awakenedThresholds).toEqual([30, 60, 100]);
+
+    // Meta upgrades respect prerequisites & maxRank
+    const freshMeta = createDefaultSave();
+    freshMeta.originite = 500;
+    freshMeta.upgrades = {};
+    expect(buyMetaUpgrade(freshMeta, 'dormant_power').ok).toBe(false); // requires command_limit
+    const cmdNode = META_TREE.find((n) => n.id === 'command_limit')!;
+    for (let r = 0; r < cmdNode.maxRank; r++) {
+      expect(buyMetaUpgrade(freshMeta, 'command_limit').ok).toBe(true);
+    }
+    expect(freshMeta.upgrades['command_limit']).toBe(cmdNode.maxRank);
+    expect(buyMetaUpgrade(freshMeta, 'command_limit').ok).toBe(false);
+    expect(buyMetaUpgrade(freshMeta, 'dormant_power').ok).toBe(true);
   });
 });

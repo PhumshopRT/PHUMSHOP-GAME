@@ -6,6 +6,7 @@ import {
 } from '../data/arenaBounds';
 import { CORES, CORES_BY_ID } from '../data/cores';
 import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
+import { getImprintSlotsForTier, getPromoGoalForTier } from '../data/progression';
 import {
   ClassId,
   CoreDef,
@@ -60,21 +61,18 @@ export function computeSummonOdds(
     prism *= scale;
   }
 
-  const rUncommon = Math.round(uncommon * 100) / 100;
-  const rRare = Math.round(rare * 100) / 100;
-  const rLegendary = Math.round(legendary * 100) / 100;
-  const rPrism = Math.round(prism * 100) / 100;
-  const rCommon = Math.max(
-    0,
-    Math.round((100 - (rUncommon + rRare + rLegendary + rPrism)) * 100) / 100
-  );
+  const uncommonBp = Math.round(uncommon * 100);
+  const rareBp = Math.round(rare * 100);
+  const legendaryBp = Math.round(legendary * 100);
+  const prismBp = Math.round(prism * 100);
+  const commonBp = Math.max(0, 10000 - (uncommonBp + rareBp + legendaryBp + prismBp));
 
   return {
-    common: rCommon,
-    uncommon: rUncommon,
-    rare: rRare,
-    legendary: rLegendary,
-    prism: rPrism
+    common: commonBp / 100,
+    uncommon: uncommonBp / 100,
+    rare: rareBp / 100,
+    legendary: legendaryBp / 100,
+    prism: prismBp / 100
   };
 }
 
@@ -246,8 +244,9 @@ export function createUnitInstance(
   const clampedX = Math.max(ALLY_MIN_X, Math.min(ALLY_MAX_X, baseX));
   const clampedY = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, baseY));
 
+  const maxImprints = Math.min(def.imprint_slots, getImprintSlotsForTier(def.tier));
   const imprints: string[] = [];
-  if (def.tier >= 2 && imprintPool.length > 0 && rng() < 0.45) {
+  if (def.tier >= 2 && imprintPool.length > 0 && maxImprints > 0 && rng() < 0.45) {
     imprints.push(imprintPool[Math.floor(rng() * imprintPool.length)]);
   }
 
@@ -260,7 +259,7 @@ export function createUnitInstance(
     homeY: clampedY,
     absorbLv: 1,
     promoXp: 0,
-    promoGoal: def.tier === 1 ? 3 : def.tier === 2 ? 5 : def.tier === 3 ? 8 : 12,
+    promoGoal: getPromoGoalForTier(def.tier),
     locked: false,
     imprints,
     awakenings: [],
@@ -438,6 +437,9 @@ export function nudgeColumn(
   if (run.phase !== 'prep') return null;
   if (run.nudgesLeft <= 0) return null;
   if (run.units.length > run.commandLimit) return null;
+  if (run.pendingCoreDraft || run.pendingPromotion || run.pendingImprint || run.pendingAwakening) {
+    return null;
+  }
 
   const prevLineSet = new Set(run.lastWins.map((w) => w.lineIndex));
   const wasJackpot = run.lastSpinWasJackpot;

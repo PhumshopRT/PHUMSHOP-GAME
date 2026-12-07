@@ -9,6 +9,11 @@ import {
   UnitDef,
   UnitRole
 } from '../types/game';
+import {
+  getGradeForTier,
+  getImprintSlotsForTier,
+  UnitTier
+} from './progression';
 import { STAGES } from './stages';
 
 const CLASS_BASE: Record<
@@ -112,12 +117,12 @@ const CLASS_BASE: Record<
   }
 };
 
-const TIER_MULT: Record<1 | 2 | 3 | 4 | 5, { grade: GradeId; stat: number; imprints: number }> = {
-  1: { grade: 'normal', stat: 1.0, imprints: 1 },
-  2: { grade: 'advanced', stat: 1.65, imprints: 2 },
-  3: { grade: 'rare', stat: 2.55, imprints: 3 },
-  4: { grade: 'legendary', stat: 3.9, imprints: 4 },
-  5: { grade: 'prism', stat: 6.2, imprints: 5 }
+const TIER_MULT: Record<UnitTier, { grade: GradeId; stat: number; imprints: number }> = {
+  1: { grade: getGradeForTier(1), stat: 1.0, imprints: getImprintSlotsForTier(1) },
+  2: { grade: getGradeForTier(2), stat: 1.65, imprints: getImprintSlotsForTier(2) },
+  3: { grade: getGradeForTier(3), stat: 2.55, imprints: getImprintSlotsForTier(3) },
+  4: { grade: getGradeForTier(4), stat: 3.9, imprints: getImprintSlotsForTier(4) },
+  5: { grade: getGradeForTier(5), stat: 6.2, imprints: getImprintSlotsForTier(5) }
 };
 
 const CLASS_BRANCHES: Record<Exclude<ClassId, 'jester'>, [FactionId, FactionId]> = {
@@ -287,7 +292,7 @@ function buildFallbackAllies(): UnitDef[] {
       name: TIER_TITLES.jester[tier - 1],
       class: 'jester',
       tier,
-      grade: tier === 5 ? 'prism' : 'special',
+      grade: m.grade,
       faction: null,
       role: 'wildcard',
       attack_type: 'magic',

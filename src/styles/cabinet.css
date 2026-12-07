@@ -874,6 +874,7 @@ input:focus-visible {
 }
 
 .shop-offer-slot {
+  position: relative;
   width: 58px;
   min-height: 56px;
   padding: 4px;
@@ -884,6 +885,18 @@ input:focus-visible {
   gap: 2px;
   background: #3d3044;
   border: 2px solid var(--bevel-hi);
+}
+
+.shop-lv-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: #17111a;
+  color: #fef08a;
+  font-family: var(--font-pixel);
+  font-size: 7px;
+  padding: 1px 2px;
+  border: 1px solid #8a7596;
 }
 
 .shop-offer-slot.sold {
@@ -1110,7 +1123,12 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   font-size: 10px;
-  line-height: 1.35;
+  line-height: 1.28;
+}
+
+.insp-sub {
+  font-size: 9px;
+  color: var(--text-muted);
 }
 
 .inspector-actions {

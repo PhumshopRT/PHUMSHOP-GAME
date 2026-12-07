@@ -32,7 +32,7 @@ export const META_TREE: MetaNodeDef[] = [
   {
     id: 'dormant_power',
     name: 'Dormant Power',
-    description: 'Unlocks Awakening skill cards for 3-Star+ units at Absorb LV 30, 60, and 100.',
+    description: 'Unlocks Awakening skill cards for Tier 3+ (Rare+) units at Absorb Lv.30, 60, and 100.',
     cost: 12,
     maxRank: 1,
     requires: 'command_limit'

@@ -144,15 +144,23 @@ def paint_ground(
         px[pxx, pyy - 1] = pebble_hi + (255,)
 
 
+def load_user_map(stage_id: str) -> Image.Image | None:
+    for ext in ("png", "jpg", "jpeg", "webp"):
+        cand = ROOT / "output" / "ai_raw" / f"user_{stage_id}_map.{ext}"
+        if cand.is_file():
+            src = Image.open(cand).convert("RGBA")
+            # Crop slightly from top sky so walkable ground aligns cleanly below WALK_MIN_Y
+            target_h = min(src.height, round(src.width * 296 / 460))
+            top = max(0, src.height - target_h)
+            cropped = src.crop((0, top, src.width, src.height))
+            return cropped.resize((460, 296), Image.Resampling.LANCZOS)
+    return None
+
+
 def build_wasteland() -> Image.Image:
-    raw_wasteland = ROOT / "output" / "ai_raw" / "user_wasteland_map.jpg"
-    if raw_wasteland.is_file():
-        src = Image.open(raw_wasteland).convert("RGBA")
-        # Crop slightly from top sky so full sandy battlefield & rock horizon align with WALK_MIN_Y
-        target_h = min(src.height, round(src.width * 296 / 460))
-        top = max(0, src.height - target_h)
-        cropped = src.crop((0, top, src.width, src.height))
-        return cropped.resize((460, 296), Image.Resampling.LANCZOS)
+    custom = load_user_map("wasteland")
+    if custom is not None:
+        return custom
 
     w, h = 230, 148
     im = Image.new("RGBA", (w, h), (0, 0, 0, 255))
@@ -203,6 +211,10 @@ def build_wasteland() -> Image.Image:
 
 
 def build_open_forest() -> Image.Image:
+    custom = load_user_map("open_forest")
+    if custom is not None:
+        return custom
+
     w, h = 230, 148
     im = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     px = im.load()
@@ -244,6 +256,10 @@ def build_open_forest() -> Image.Image:
 
 
 def build_deep_cave() -> Image.Image:
+    custom = load_user_map("deep_cave")
+    if custom is not None:
+        return custom
+
     w, h = 230, 148
     im = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     px = im.load()

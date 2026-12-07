@@ -655,7 +655,7 @@ export class BattleScene extends Phaser.Scene {
 
         view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - barYOff - 9));
         view.badgeText.setColor(rarity.cssColor);
-        view.badgeText.setText(`${rarity.shortLabel}${def.tier} L${unit.absorbLv}`);
+        view.badgeText.setText(`T${def.tier}${rarity.shortLabel} Lv.${unit.absorbLv}`);
 
         view.lockBadge.setPosition(Math.round(drawX + 13), Math.round(drawY - barYOff + 6));
 

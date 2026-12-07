@@ -2,6 +2,7 @@ import { CORES_BY_ID } from '../data/cores';
 import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
 import { IMPRINTS } from '../data/imprints';
 import { ITEMS_BY_ID, SHOP_ITEMS } from '../data/items';
+import { META_TREE } from '../data/metaTree';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import {
   ActiveShopOffer,
@@ -13,7 +14,7 @@ import {
   StageId,
   SummonedUnitInfo
 } from '../types/game';
-import { applyPromotion, refreshArmyStats } from './ArmySystem';
+import { applyPromotion, checkAwakeningTrigger, refreshArmyStats } from './ArmySystem';
 import {
   applyCoreImmediateEffects,
   createUnitInstance,
@@ -305,9 +306,17 @@ export function useInventoryItem(
       target.absorbLv += 3;
       target.promoXp += 3;
       const def = catalog.alliesById[target.defId];
-      if (def && target.promoXp >= target.promoGoal && def.promotes_to.length === 1) {
-        applyPromotion(target, def.promotes_to[0], catalog);
+      if (def && def.tier < 5 && target.promoXp >= target.promoGoal && def.promotes_to.length > 0) {
+        if (def.promotes_to.length === 1) {
+          applyPromotion(target, def.promotes_to[0], catalog);
+        } else {
+          run.pendingPromotion = {
+            unitUid: target.uid,
+            options: [...def.promotes_to]
+          };
+        }
       }
+      checkAwakeningTrigger(run, target, meta, catalog);
       break;
     }
     case 'battle_whetstone':
@@ -425,6 +434,23 @@ export function completeWaveVictory(
     campaignWon: false,
     originiteEarned: 0
   };
+}
+
+export function buyMetaUpgrade(
+  meta: MetaSaveV1,
+  nodeId: string
+): { ok: boolean; reason?: string } {
+  const node = META_TREE.find((n) => n.id === nodeId);
+  if (!node) return { ok: false, reason: 'UNKNOWN UPGRADE' };
+  const rank = meta.upgrades[node.id] ?? 0;
+  if (rank >= node.maxRank) return { ok: false, reason: 'MAX RANK' };
+  const reqOk = !node.requires || (meta.upgrades[node.requires] ?? 0) > 0;
+  if (!reqOk) return { ok: false, reason: `REQUIRES ${node.requires}` };
+  const cost = node.cost + rank * 3;
+  if (meta.originite < cost) return { ok: false, reason: 'INSUFFICIENT ORIGINITE' };
+  meta.originite -= cost;
+  meta.upgrades[node.id] = rank + 1;
+  return { ok: true };
 }
 
 export function finishRunDefeat(run: RunState, meta: MetaSaveV1, reason: string): number {

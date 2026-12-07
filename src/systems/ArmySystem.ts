@@ -1,6 +1,12 @@
 import { AWAKENING_CARDS, IMPRINTS, IMPRINTS_BY_ID } from '../data/imprints';
 import {
-  AwakeningCard,
+  AWAKENING_THRESHOLDS,
+  computeAbsorbGain,
+  computePromoXpGain,
+  getImprintSlotsForTier,
+  getPromoGoalForTier
+} from '../data/progression';
+import {
   FactionId,
   MetaSaveV1,
   RosterCatalog,
@@ -242,12 +248,11 @@ export function absorbSingleUnit(
   const donorDef = catalog.alliesById[donor.defId] ?? catalog.allies[0];
   const recipDef = catalog.alliesById[recipient.defId] ?? catalog.allies[0];
 
-  const tierGainMap: Record<number, number> = { 1: 1, 2: 2, 3: 4, 4: 7, 5: 12 };
-  const sameClassBonus = donorDef.class === recipDef.class ? 1 : 0;
-  const gainedLv = donor.absorbLv + (tierGainMap[donorDef.tier] ?? 1) - 1 + sameClassBonus;
+  const sameClass = donorDef.class === recipDef.class;
+  const gainedLv = computeAbsorbGain(donor.absorbLv, donorDef.tier, sameClass);
 
-  recipient.absorbLv += Math.max(1, gainedLv);
-  recipient.promoXp += Math.max(1, Math.ceil(gainedLv * 0.8));
+  recipient.absorbLv += gainedLv;
+  recipient.promoXp += computePromoXpGain(gainedLv);
   recipient.animState = 'absorb';
   recipient.animTimer = 0.45;
 
@@ -261,10 +266,11 @@ export function absorbSingleUnit(
   }
 
   // Imprint inheritance or fallback random imprint chance
+  const maxImprintSlots = Math.min(recipDef.imprint_slots, getImprintSlotsForTier(recipDef.tier));
   const donorImprint = donor.imprints[0];
   if (donorImprint) {
     const canGraft =
-      recipient.imprints.length < recipDef.imprint_slots &&
+      recipient.imprints.length < maxImprintSlots &&
       !recipient.imprints.includes(donorImprint);
     run.pendingImprint = {
       recipientUid: recipient.uid,
@@ -274,7 +280,7 @@ export function absorbSingleUnit(
       convertBonusLv: 2
     };
   } else if (
-    recipient.imprints.length < recipDef.imprint_slots &&
+    recipient.imprints.length < maxImprintSlots &&
     donorDef.tier >= 2 &&
     rng() < 0.35
   ) {
@@ -293,7 +299,7 @@ export function absorbSingleUnit(
 
   // Promotion check
   let promoted = false;
-  if (recipient.promoXp >= recipient.promoGoal && recipDef.promotes_to.length > 0) {
+  if (recipDef.tier < 5 && recipient.promoXp >= recipient.promoGoal && recipDef.promotes_to.length > 0) {
     if (recipDef.promotes_to.length === 1) {
       applyPromotion(recipient, recipDef.promotes_to[0], catalog);
       promoted = true;
@@ -306,7 +312,7 @@ export function absorbSingleUnit(
   }
 
   // Awakening check (Dormant Power)
-  checkAwakeningTrigger(run, recipient, meta, catalog, rng);
+  checkAwakeningTrigger(run, recipient, meta, catalog);
 
   refreshArmyStats(run, meta, catalog, true);
   return { ok: true, gainedLv, promoted };
@@ -321,9 +327,32 @@ export function applyPromotion(
   if (!nextDef) return;
   unit.defId = nextDef.id;
   unit.promoXp = 0;
-  unit.promoGoal = nextDef.tier === 2 ? 5 : nextDef.tier === 3 ? 8 : nextDef.tier === 4 ? 12 : 999;
+  unit.promoGoal = getPromoGoalForTier(nextDef.tier);
   unit.animState = 'skill';
   unit.animTimer = 0.6;
+}
+
+export function resolvePromotionDecision(
+  run: RunState,
+  targetDefId: string,
+  meta: MetaSaveV1,
+  catalog: RosterCatalog
+): boolean {
+  const pending = run.pendingPromotion;
+  if (!pending) return false;
+  if (!pending.options.includes(targetDefId)) return false;
+
+  const unit = run.units.find((u) => u.uid === pending.unitUid);
+  if (!unit) {
+    run.pendingPromotion = null;
+    return false;
+  }
+
+  applyPromotion(unit, targetDefId, catalog);
+  run.pendingPromotion = null;
+  checkAwakeningTrigger(run, unit, meta, catalog);
+  refreshArmyStats(run, meta, catalog, true);
+  return true;
 }
 
 export function resolveImprintDecision(
@@ -336,11 +365,38 @@ export function resolveImprintDecision(
   if (!pending) return;
   const recipient = run.units.find((u) => u.uid === pending.recipientUid);
   if (recipient) {
-    if (action === 'graft' && pending.canGraft) {
+    const def = catalog.alliesById[recipient.defId];
+    const maxSlots = def
+      ? Math.min(def.imprint_slots, getImprintSlotsForTier(def.tier))
+      : getImprintSlotsForTier(1);
+    const canActuallyGraft =
+      action === 'graft' &&
+      pending.canGraft &&
+      recipient.imprints.length < maxSlots &&
+      !recipient.imprints.includes(pending.imprintId);
+
+    if (canActuallyGraft) {
       recipient.imprints.push(pending.imprintId);
     } else {
       recipient.absorbLv += pending.convertBonusLv;
       recipient.promoXp += pending.convertBonusLv;
+      if (
+        def &&
+        def.tier < 5 &&
+        !run.pendingPromotion &&
+        recipient.promoXp >= recipient.promoGoal &&
+        def.promotes_to.length > 0
+      ) {
+        if (def.promotes_to.length === 1) {
+          applyPromotion(recipient, def.promotes_to[0], catalog);
+        } else {
+          run.pendingPromotion = {
+            unitUid: recipient.uid,
+            options: [...def.promotes_to]
+          };
+        }
+      }
+      checkAwakeningTrigger(run, recipient, meta, catalog);
     }
   }
   run.pendingImprint = null;
@@ -351,30 +407,23 @@ export function checkAwakeningTrigger(
   run: RunState,
   unit: UnitInstance,
   meta: MetaSaveV1,
-  catalog: RosterCatalog,
-  rng: () => number = Math.random
+  catalog: RosterCatalog
 ): void {
   if ((meta.upgrades['dormant_power'] ?? 0) <= 0) return;
   const def = catalog.alliesById[unit.defId];
   if (!def || def.tier < 3) return;
   if (run.pendingAwakening) return;
 
-  const thresholds: Array<30 | 60 | 100> = [30, 60, 100];
-  for (const th of thresholds) {
+  for (const th of AWAKENING_THRESHOLDS) {
     if (unit.absorbLv >= th && !unit.awakenedThresholds.includes(th)) {
-      const matching = AWAKENING_CARDS.filter((c) => c.threshold === th);
-      const others = AWAKENING_CARDS.filter(
-        (c) => c.threshold !== th && !unit.awakenings.includes(c.id)
+      const matching = AWAKENING_CARDS.filter(
+        (c) => c.threshold === th && !unit.awakenings.includes(c.id)
       );
-      const options: AwakeningCard[] = [...matching];
-      while (options.length < 3 && others.length > 0) {
-        const idx = Math.floor(rng() * others.length);
-        options.push(others.splice(idx, 1)[0]);
-      }
+      if (matching.length === 0) continue;
       run.pendingAwakening = {
         unitUid: unit.uid,
         threshold: th,
-        options
+        options: [...matching]
       };
       return;
     }
@@ -386,18 +435,29 @@ export function resolveAwakeningDecision(
   cardId: string,
   meta: MetaSaveV1,
   catalog: RosterCatalog
-): void {
+): boolean {
   const pending = run.pendingAwakening;
-  if (!pending) return;
+  if (!pending) return false;
+  const chosen = pending.options.find(
+    (c) => c.id === cardId && c.threshold === pending.threshold
+  );
+  if (!chosen) return false;
+
   const unit = run.units.find((u) => u.uid === pending.unitUid);
   if (unit) {
-    unit.awakenedThresholds.push(pending.threshold);
-    if (!unit.awakenings.includes(cardId)) {
-      unit.awakenings.push(cardId);
+    if (!unit.awakenedThresholds.includes(pending.threshold)) {
+      unit.awakenedThresholds.push(pending.threshold);
+    }
+    if (!unit.awakenings.includes(chosen.id)) {
+      unit.awakenings.push(chosen.id);
     }
   }
   run.pendingAwakening = null;
   refreshArmyStats(run, meta, catalog, true);
+  if (unit) {
+    checkAwakeningTrigger(run, unit, meta, catalog);
+  }
+  return true;
 }
 
 export function holdToAbsorbUnlocked(
@@ -426,12 +486,8 @@ export function holdToAbsorbUnlocked(
         catalog
       );
     }
-    if (run.pendingPromotion) {
-      const u = run.units.find((x) => x.uid === run.pendingPromotion!.unitUid);
-      if (u && run.pendingPromotion.options[0]) {
-        applyPromotion(u, run.pendingPromotion.options[0], catalog);
-      }
-      run.pendingPromotion = null;
+    if (run.pendingPromotion && run.pendingPromotion.options[0]) {
+      resolvePromotionDecision(run, run.pendingPromotion.options[0], meta, catalog);
     }
     const res = absorbSingleUnit(run, recipientUid, donor.uid, meta, catalog, rng);
     if (res.ok) absorbed += 1;

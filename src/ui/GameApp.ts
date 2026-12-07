@@ -2,9 +2,10 @@ import { SoundEngine } from '../audio/SoundEngine';
 import { CORES_BY_ID } from '../data/cores';
 import { FACTIONS } from '../data/factions';
 import { getRosterCatalog } from '../data/fallbackRoster';
-import { IMPRINTS_BY_ID } from '../data/imprints';
+import { AWAKENING_CARDS, IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
 import { META_TREE } from '../data/metaTree';
+import { getImprintSlotsForTier } from '../data/progression';
 import { getRarityDisplay, RARITY_BY_TIER, RARITY_TIER_ORDER } from '../data/rarities';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
@@ -12,15 +13,16 @@ import { BattleScene } from '../game/BattleScene';
 import { createBattleGame } from '../game/createPhaserGame';
 import {
   absorbSingleUnit,
-  applyPromotion,
   computeFactionSynergies,
   computeUnitStats,
   holdToAbsorbUnlocked,
   resolveAwakeningDecision,
-  resolveImprintDecision
+  resolveImprintDecision,
+  resolvePromotionDecision
 } from '../systems/ArmySystem';
 import { createWaveRuntime, isJudgmentOrBossWave } from '../systems/CombatSim';
 import {
+  buyMetaUpgrade,
   buyShopOffer,
   completeWaveVictory,
   createNewRun,
@@ -362,7 +364,7 @@ export class GameApp {
           this.sound.playJackpot();
           this.scene?.playJackpotFx();
           this.triggerSummonPresentation(outcome.summonedUnits, true);
-          this.showToast('PRISM JACKPOT! 5-Star Prism Unit Summoned!');
+          this.showToast('PRISM JACKPOT! Tier 5 Prism Unit Summoned!');
         } else if (outcome.wins.length > 0) {
           this.sound.playPaylineWin(outcome.wins.length);
           this.triggerSummonPresentation(outcome.summonedUnits, false);
@@ -928,10 +930,10 @@ export class GameApp {
                     type="button"
                     class="luck-btn"
                     data-action="upgrade-luck"
-                    title="Upgrade Slot Odds for higher Uncommon, Rare, Legendary & Prism drops"
+                    title="Slot Luck Lv.${run?.slotLuckLv ?? 0}/${MAX_SLOT_LUCK_LV}: Upgrade to raise Uncommon, Rare, Legendary & Prism summon odds"
                     ${!run || run.phase !== 'prep' || luckMaxed || run.gold < luckCost ? 'disabled' : ''}
                   >
-                    ${luckMaxed ? `ODDS MAX` : `ODDS+${run?.slotLuckLv ?? 0} (${luckCost}g)`}
+                    ${luckMaxed ? `LUCK MAX (${MAX_SLOT_LUCK_LV}/${MAX_SLOT_LUCK_LV})` : `LUCK ${run?.slotLuckLv ?? 0}/${MAX_SLOT_LUCK_LV} (${luckCost}g)`}
                   </button>
                 </div>
               </div>
@@ -1039,6 +1041,7 @@ export class GameApp {
                                   ${!affordable ? 'disabled' : ''}
                                 >
                                   <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/iron_gauntlet.png'}" alt="${item?.name ?? offer.itemId}" width="32" height="32" />
+                                  ${mLv !== null ? `<span class="shop-lv-badge">Lv.${mLv}</span>` : ''}
                                   <span class="shop-cost-line">
                                     <img class="pixel-img" src="./assets/ui/icons/hud_essence.png" alt="" width="11" height="11" />
                                     <span>${offer.purchased ? 'SOLD' : offer.costEssence}</span>
@@ -1145,7 +1148,7 @@ export class GameApp {
                           .slice(0, 3)
                           .map((s) => `<span class="synergy-chip ${s.activeTier > 0 ? 'active' : ''}">${FACTIONS[s.faction].name} ${s.count}/${s.activeTier === 0 ? 2 : s.activeTier === 1 ? 4 : 6}</span>`)
                           .join('')
-                      : `<span class="synergy-chip">No 2*+ Faction Synergy yet</span>`
+                      : `<span class="synergy-chip">No Tier 2+ Faction Synergy yet</span>`
                   }
                 </div>
               </div>
@@ -1153,22 +1156,46 @@ export class GameApp {
               <div class="unit-inspector" aria-label="Selected Unit Inspector">
                 ${
                   selectedUnit && selectedDef && selectedStats
-                    ? `
+                    ? (() => {
+                        const impMax = Math.min(
+                          selectedDef.imprint_slots,
+                          getImprintSlotsForTier(selectedDef.tier)
+                        );
+                        const awakeUnlocked = (this.meta.upgrades['dormant_power'] ?? 0) > 0;
+                        const awakeNames = selectedUnit.awakenings
+                          .map((id) => AWAKENING_CARDS.find((c) => c.id === id)?.name ?? id);
+                        const awakeText = !awakeUnlocked
+                          ? 'Dormant Power locked'
+                          : selectedDef.tier < 3
+                            ? 'Unlocks at Tier 3+'
+                            : awakeNames.length > 0
+                              ? awakeNames.join(', ')
+                              : 'Ready Lv.30/60/100';
+                        const promoDisplay =
+                          selectedDef.tier >= 5 || selectedUnit.promoGoal <= 0
+                            ? '<strong style="color:#67e8f9;">MAX TIER</strong>'
+                            : `Promo ${selectedUnit.promoXp}/${selectedUnit.promoGoal}`;
+                        return `
                   <div class="inspector-head">
                     <img class="pixel-img portrait-frame" src="./${selectedDef.assets.portrait}" alt="${selectedDef.name}" width="32" height="32" />
                     <div class="inspector-meta">
                       <div class="card-title">
-                        <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} (${selectedDef.tier}* ${(selectedRarity?.label ?? selectedDef.grade).toUpperCase()})</span>
+                        <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} [T${selectedDef.tier} ${(selectedRarity?.label ?? selectedDef.grade).toUpperCase()}]</span>
                         <span>${selectedDef.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'WILDCARD'}</span>
                       </div>
                       <div class="inspector-stats">
-                        <span>LV ${selectedUnit.absorbLv} | PROMO ${selectedUnit.promoXp}/${selectedUnit.promoGoal}</span>
-                        <span>HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} | ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | RNG ${selectedStats.range}</span>
-                        <span>IMPRINTS: ${
+                        <span>Absorb Lv.${selectedUnit.absorbLv} | ${promoDisplay} | Imp ${selectedUnit.imprints.length}/${impMax}</span>
+                        <span>HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} | ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | CRIT ${Math.round(selectedStats.crit * 100)}%</span>
+                        <span class="insp-sub">Imp: ${
                           selectedUnit.imprints.length > 0
-                            ? selectedUnit.imprints.map((id) => IMPRINTS_BY_ID[id]?.name ?? id).join(', ')
+                            ? selectedUnit.imprints
+                                .map((id) => {
+                                  const imp = IMPRINTS_BY_ID[id];
+                                  return imp ? `<span style="color:${imp.color};">${imp.name}</span>` : id;
+                                })
+                                .join(', ')
                             : 'None'
-                        }</span>
+                        } | Awake: ${awakeText}</span>
                       </div>
                     </div>
                   </div>
@@ -1180,7 +1207,8 @@ export class GameApp {
                       ABSORB ALL
                     </button>
                   </div>
-                `
+                `;
+                      })()
                     : `<div class="tray-empty">Tap or spin a unit on the battlefield to inspect stats, lock, or absorb duplicates.</div>`
                 }
               </div>
@@ -1242,11 +1270,12 @@ export class GameApp {
                 .map((optId) => {
                   const def = this.catalog.alliesById[optId];
                   const fac = def?.faction ? FACTIONS[def.faction] : null;
+                  const rar = def ? getRarityDisplay(def.grade, def.tier) : RARITY_BY_TIER[2];
                   return `
                     <button type="button" class="choice-card" data-action="pick-promo" data-id="${optId}">
-                      <span class="choice-card-title">${def?.name ?? optId}</span>
+                      <span class="choice-card-title" style="color:${rar.cssColor};">${def?.name ?? optId}</span>
                       <span class="choice-card-desc">
-                        ${def?.tier ?? 2}* ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
+                        Tier ${def?.tier ?? 2} ${rar.label} ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
                         ${fac ? `(${fac.summary})` : ''}
                       </span>
                     </button>
@@ -1368,13 +1397,14 @@ export class GameApp {
               ${META_TREE.map((node) => {
                 const rank = this.meta.upgrades[node.id] ?? 0;
                 const reqOk = !node.requires || (this.meta.upgrades[node.requires] ?? 0) > 0;
+                const reqNode = node.requires ? META_TREE.find((m) => m.id === node.requires) : null;
                 const maxed = rank >= node.maxRank;
                 const cost = node.cost + rank * 3;
                 const canBuy = reqOk && !maxed && this.meta.originite >= cost;
                 return `
                   <button type="button" class="choice-card" data-action="buy-meta" data-id="${node.id}" ${!canBuy ? 'disabled' : ''}>
                     <span class="choice-card-title">${node.name} (${rank}/${node.maxRank})</span>
-                    <span class="choice-card-desc">${node.description}${!reqOk ? ` Requires: ${node.requires}` : ''}</span>
+                    <span class="choice-card-desc">${node.description}${!reqOk ? ` Requires: ${reqNode?.name ?? node.requires}` : ''}</span>
                     <span style="font-size:11px; color:var(--gold-hi);">${maxed ? 'MAXED' : `COST: ${cost} Originite`}</span>
                   </button>
                 `;
@@ -1512,14 +1542,14 @@ export class GameApp {
                     .join('')}
                 </div>
                 <div class="book-odds-box">
-                  <div style="font-family:var(--font-pixel); font-size:8px; color:var(--gold-hi); margin-bottom:4px;">LIVE SUMMON RATES${run ? ` (ODDS LV ${run.slotLuckLv})` : ''}</div>
-                  <div><span style="color:#e2e8f0;">Common (T1): ${bookOdds ? bookOdds.common.toFixed(1) : '81.9'}%</span> | <span style="color:#4ade80;">Uncommon (T2): ${bookOdds ? bookOdds.uncommon.toFixed(1) : '15.0'}%</span></div>
-                  <div><span style="color:#c084fc;">Rare (T3): ${bookOdds ? bookOdds.rare.toFixed(1) : '3.0'}%</span> | <span style="color:#fbbf24;">Legendary (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
+                  <div style="font-family:var(--font-pixel); font-size:8px; color:var(--gold-hi); margin-bottom:4px;">LIVE SUMMON RATES${run ? ` (LUCK Lv.${run.slotLuckLv}/${MAX_SLOT_LUCK_LV})` : ''}</div>
+                  <div><span style="color:#e2e8f0;">Normal / Common (T1): ${bookOdds ? bookOdds.common.toFixed(2) : '81.88'}%</span> | <span style="color:#4ade80;">Advanced / Uncommon (T2): ${bookOdds ? bookOdds.uncommon.toFixed(2) : '15.00'}%</span></div>
+                  <div><span style="color:#c084fc;">Rare (T3): ${bookOdds ? bookOdds.rare.toFixed(2) : '3.00'}%</span> | <span style="color:#fbbf24;">Legendary (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
                   <div><span style="color:#67e8f9;">Prism (T5): ${bookOdds ? bookOdds.prism.toFixed(2) : '0.02'}% (Guaranteed on 9-cell Jackpot!)</span></div>
                 </div>
               </div>
               <div class="book-page">
-                <h3 class="book-heading">${CLASS_NAMES[this.selectedBookClass].toUpperCase()} TREE (5 RARITIES)</h3>
+                <h3 class="book-heading">${CLASS_NAMES[this.selectedBookClass].toUpperCase()} TREE (TIER 1-5)</h3>
                 <div class="book-roster-scroll">
                   ${RARITY_TIER_ORDER.map((tier) => {
                     const tierInfo = RARITY_BY_TIER[tier];
@@ -1528,7 +1558,7 @@ export class GameApp {
                     return `
                       <div class="book-tier-group">
                         <div class="book-tier-header" style="color:${tierInfo.cssColor};">
-                          ${tierInfo.label.toUpperCase()} (TIER ${tier}* | ${tierUnits.length})
+                          ${tierInfo.label.toUpperCase()} (TIER ${tier} | ${tierUnits.length})
                         </div>
                         <div class="book-unit-grid">
                           ${tierUnits
@@ -1565,7 +1595,7 @@ export class GameApp {
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Faction Synergies">
           <div class="modal-box">
             <div class="modal-header">
-              <h2 class="modal-title">10 FACTION SYNERGIES (2*+ UNITS)</h2>
+              <h2 class="modal-title">10 FACTION SYNERGIES (TIER 2+ UNITS)</h2>
               <button type="button" data-action="close-modal">CLOSE</button>
             </div>
             <div class="choice-grid">
@@ -1735,9 +1765,7 @@ export class GameApp {
             break;
           case 'pick-promo':
             if (this.run?.pendingPromotion && btn.dataset.id) {
-              const u = this.run.units.find((x) => x.uid === this.run!.pendingPromotion!.unitUid);
-              if (u) applyPromotion(u, btn.dataset.id, this.catalog);
-              this.run.pendingPromotion = null;
+              resolvePromotionDecision(this.run, btn.dataset.id, this.meta, this.catalog);
               this.sound.playPromote();
               this.render();
               this.scene?.syncFromBridge();
@@ -1769,16 +1797,14 @@ export class GameApp {
             break;
           case 'buy-meta': {
             const id = btn.dataset.id;
-            const node = META_TREE.find((n) => n.id === id);
-            if (node) {
-              const rank = this.meta.upgrades[node.id] ?? 0;
-              const cost = node.cost + rank * 3;
-              if (rank < node.maxRank && this.meta.originite >= cost) {
-                this.meta.originite -= cost;
-                this.meta.upgrades[node.id] = rank + 1;
+            if (id) {
+              const res = buyMetaUpgrade(this.meta, id);
+              if (res.ok) {
                 writeMetaSave(this.meta);
                 this.sound.playPromote();
                 this.render();
+              } else if (res.reason) {
+                this.showToast(res.reason);
               }
             }
             break;
