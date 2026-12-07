@@ -199,7 +199,7 @@ export function ensureUnitTexturesAndAnims(scene: Phaser.Scene, catalog: RosterC
 
 const resolvedSlotIcons = new Map<ClassId, string>();
 
-async function inspectCodexSlotIcon(url: string): Promise<string | null> {
+async function inspectCodexSlotIcon(url: string, minCoverage = 0.14): Promise<string | null> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -218,8 +218,7 @@ async function inspectCodexSlotIcon(url: string): Promise<string | null> {
         if (data[i] > 20) opaque += 1;
       }
       const coverage = opaque / (img.width * img.height);
-      // Use Codex's icon when it has substantial filled pixel art (>= 14% coverage)
-      resolve(coverage >= 0.14 ? url : null);
+      resolve(coverage >= minCoverage ? url : null);
     };
     img.onerror = () => resolve(null);
     img.src = url;
@@ -240,6 +239,11 @@ export async function resolveSlotIconUrls(catalog?: RosterCatalog): Promise<Reco
   await Promise.all(
     classes.map(async (cls) => {
       if (resolvedSlotIcons.has(cls)) return;
+      const customUrl = await inspectCodexSlotIcon(`./assets/ui/slots/symbol_${cls}.png`, 0.04);
+      if (customUrl) {
+        resolvedSlotIcons.set(cls, customUrl);
+        return;
+      }
       if (catalog?.source === 'codex_manifest') {
         const realUrl = await inspectCodexSlotIcon(`./assets/icons/slots/symbol_${cls}_32.png`);
         if (realUrl) {
