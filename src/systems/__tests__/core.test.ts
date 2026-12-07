@@ -185,4 +185,36 @@ describe('Slotbound Pixel Core Simulation', () => {
     expect(loaded.save.originite).toBe(42);
     expect(loaded.save.upgrades['command_limit']).toBe(2);
   });
+
+  it('matches Slotbound campaign wave milestones (Easy 10, Normal 20, Hard 30; Judgment W5 horde, Boss W10)', () => {
+    const meta = createDefaultSave();
+    const easyRun = createNewRun('wasteland', 'easy', meta, catalog, () => 0.5);
+    const normRun = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+    const hardRun = createNewRun('wasteland', 'hard', meta, catalog, () => 0.5);
+    expect(easyRun.maxWaves).toBe(10);
+    expect(normRun.maxWaves).toBe(20);
+    expect(hardRun.maxWaves).toBe(30);
+
+    // Wave 5 = Judgment Horde Rush (no boss)
+    normRun.wave = 5;
+    const rt5 = createWaveRuntime(normRun, catalog, () => 0.5);
+    expect(rt5.isJudgment).toBe(true);
+    expect(rt5.isBossWave).toBe(false);
+    expect(rt5.spawnQueue.length).toBeGreaterThanOrEqual(14);
+    expect(rt5.spawnQueue.some((s) => s.def.is_boss)).toBe(false);
+
+    // Wave 10 = Boss Checkpoint (includes boss)
+    normRun.wave = 10;
+    const rt10 = createWaveRuntime(normRun, catalog, () => 0.5);
+    expect(rt10.isBossWave).toBe(true);
+    expect(rt10.spawnQueue.some((s) => s.def.is_boss)).toBe(true);
+
+    // Step melee combat and verify attackSeq increments for animation/lunge triggers
+    normRun.wave = 1;
+    const rt1 = createWaveRuntime(normRun, catalog, () => 0.5);
+    for (let i = 0; i < 120; i++) {
+      stepCombatSim(normRun, rt1, meta, catalog, 0.1, () => 0.5);
+    }
+    expect(normRun.units.some((u) => u.attackSeq > 0)).toBe(true);
+  });
 });

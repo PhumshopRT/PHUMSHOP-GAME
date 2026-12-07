@@ -69,7 +69,7 @@ export class GameApp {
   private scene: BattleScene | null = null;
   private slotIcons: Record<ClassId, string> = {} as Record<ClassId, string>;
 
-  private selectedStage: StageId = 'open_forest';
+  private selectedStage: StageId = 'wasteland';
   private selectedDifficulty: Difficulty = 'normal';
   private activeModal: ActiveModal = 'hub';
   private isSpinning = false;
@@ -77,6 +77,7 @@ export class GameApp {
   private landedCols: [boolean, boolean, boolean] = [false, false, false];
   private displayGrid: SlotSymbol[] | null = null;
   private spinRollTimer: number | null = null;
+  private autoWaveTimer: number | null = null;
   private toastText = '';
   private toastTimer: number | null = null;
   private mountEl: HTMLElement | null = null;
@@ -98,7 +99,7 @@ export class GameApp {
       resolveAvailableStageMaps()
     ]);
     this.slotIcons = icons;
-    this.run = createNewRun('open_forest', 'normal', this.meta, this.catalog);
+    this.run = createNewRun(this.selectedStage, 'normal', this.meta, this.catalog);
     this.activeModal = 'hub';
     this.render();
     this.initPhaser();
@@ -198,6 +199,10 @@ export class GameApp {
   private startNewRunFromHub(): void {
     this.sound.unlock();
     this.sound.playUiClick();
+    if (this.autoWaveTimer !== null) {
+      window.clearTimeout(this.autoWaveTimer);
+      this.autoWaveTimer = null;
+    }
     this.run = createNewRun(this.selectedStage, this.selectedDifficulty, this.meta, this.catalog);
     this.activeModal = 'none';
     this.scene?.setWaveRuntime(null);
@@ -416,7 +421,50 @@ export class GameApp {
     this.render();
   }
 
+  private toggleAutoWave(): void {
+    if (!this.run) return;
+    this.run.autoWave = !this.run.autoWave;
+    this.sound.playUiClick();
+    if (!this.run.autoWave && this.autoWaveTimer !== null) {
+      window.clearTimeout(this.autoWaveTimer);
+      this.autoWaveTimer = null;
+    } else if (this.run.autoWave && this.run.phase === 'prep') {
+      this.scheduleAutoWaveIfReady();
+    }
+    this.render();
+  }
+
+  private scheduleAutoWaveIfReady(): void {
+    if (this.autoWaveTimer !== null) {
+      window.clearTimeout(this.autoWaveTimer);
+      this.autoWaveTimer = null;
+    }
+    if (!this.run || !this.run.autoWave || this.run.phase !== 'prep') return;
+    this.autoWaveTimer = window.setTimeout(() => {
+      this.autoWaveTimer = null;
+      if (
+        this.run &&
+        this.run.autoWave &&
+        this.run.phase === 'prep' &&
+        this.activeModal === 'none' &&
+        !this.isSpinning &&
+        this.run.units.length > 0 &&
+        this.run.units.length <= this.run.commandLimit &&
+        !this.run.pendingCoreDraft &&
+        !this.run.pendingImprint &&
+        !this.run.pendingPromotion &&
+        !this.run.pendingAwakening
+      ) {
+        this.handleStartWave();
+      }
+    }, 2400);
+  }
+
   private handleStartWave(): void {
+    if (this.autoWaveTimer !== null) {
+      window.clearTimeout(this.autoWaveTimer);
+      this.autoWaveTimer = null;
+    }
     if (!this.run || this.run.phase !== 'prep') return;
     if (this.run.units.length === 0) {
       this.showToast('Summon at least 1 unit before combat!');
@@ -447,6 +495,7 @@ export class GameApp {
       } else {
         this.sound.playPaylineWin(2);
         this.showToast(`Wave Cleared! +${reward.goldBonus}g, +${reward.essenceEarned} Essence`);
+        this.scheduleAutoWaveIfReady();
       }
     } else {
       finishRunDefeat(this.run, this.meta, failReason ?? 'Defeat!');
@@ -470,6 +519,11 @@ export class GameApp {
     if (goldEl) goldEl.textContent = `${this.run.gold}g`;
     const livesEl = this.root.querySelector('#top-lives-val');
     if (livesEl) livesEl.textContent = `${this.run.lives}/${this.run.maxLives}`;
+    const waveStatusEl = this.root.querySelector('#combat-wave-status');
+    const telemetry = this.scene?.getWaveTelemetry();
+    if (waveStatusEl && telemetry) {
+      waveStatusEl.textContent = `TIME ${telemetry.remainingSec}s | FOES ${telemetry.defeated}/${telemetry.total}`;
+    }
   }
 
   private renderPaylineLines(): string {
@@ -522,7 +576,9 @@ export class GameApp {
       selectedUnit && run ? computeUnitStats(selectedUnit, run, this.meta, this.catalog) : null;
     const synergies = run ? computeFactionSynergies(run.units, this.catalog) : [];
 
-    const milestoneWaves = [5, 10, 15, 20, 25].filter((w) => w <= (run?.maxWaves ?? 20));
+    const capWave = run?.endlessMode ? Math.max(run.maxWaves, Math.ceil(run.wave / 10) * 10) : (run?.maxWaves ?? 20);
+    const milestoneWaves: number[] = [];
+    for (let w = 5; w <= capWave; w += 5) milestoneWaves.push(w);
 
     this.root.innerHTML = `
       <div class="app-shell">
@@ -530,12 +586,15 @@ export class GameApp {
           <div class="top-group">
             <div class="stat-chip">${stage.name} (${(run?.difficulty ?? this.selectedDifficulty).toUpperCase()})</div>
             <div class="stat-chip">
-              <span>WAVE ${run?.wave ?? 1}/${run?.maxWaves ?? 20}</span>
+              <span>${run?.endlessMode ? `ENDLESS W${run.wave}` : `WAVE ${run?.wave ?? 1}/${run?.maxWaves ?? 20}`}</span>
               <span class="wave-pips">
                 ${milestoneWaves
                   .map((mw) => {
-                    const cls = mw === run?.wave ? 'current' : 'judgment';
-                    return `<span class="wave-pip ${cls}" title="Judgment/Boss Wave ${mw}">J${mw}</span>`;
+                    const isBossPip = mw % 10 === 0;
+                    const passed = run ? mw < run.wave : false;
+                    const cls = mw === run?.wave ? 'current' : isBossPip ? 'boss' : 'judgment';
+                    const tag = isBossPip ? `B${mw}` : `J${mw}`;
+                    return `<span class="wave-pip ${cls} ${passed ? 'passed' : ''}" title="${isBossPip ? 'Boss Checkpoint' : 'Judgment Horde'} Wave ${mw}">${tag}</span>`;
                   })
                   .join('')}
               </span>
@@ -552,6 +611,9 @@ export class GameApp {
             </div>
           </div>
           <div class="top-group">
+            <button type="button" class="top-btn ${run?.autoWave ? 'toggle-active' : ''}" data-action="toggle-auto" aria-label="Toggle auto wave start">
+              AUTO: ${run?.autoWave ? 'ON' : 'OFF'}
+            </button>
             <button type="button" class="top-btn" data-action="toggle-speed" aria-label="Toggle battle speed">
               ${this.meta.settings.battleSpeed}X SPD
             </button>
@@ -700,15 +762,15 @@ export class GameApp {
                   waveStatus.isBoss
                     ? `BOSS CHECKPOINT (Wave ${run?.wave}): Defeat ends run if breached!`
                     : waveStatus.isJudgment
-                      ? `JUDGMENT WAVE ${run?.wave}: Failure causes immediate Game Over!`
+                      ? `JUDGMENT WAVE ${run?.wave}: Massive horde rush! Zero tolerance!`
                       : `Standard Wave ${run?.wave ?? 1}: Hold the left bastion gate.`
                 }
               </div>
-              <div class="art-status">
+              <div class="art-status" id="combat-wave-status">
                 ${
-                  this.catalog.source === 'codex_manifest'
-                    ? `Sprites: Pixel-Forge AI Roster (${this.catalog.allies.length} units)`
-                    : 'Sprites: Pixel Fallbacks'
+                  run?.phase === 'combat'
+                    ? 'ENGAGING WAVE...'
+                    : `Next Checkpoint: Wave ${Math.ceil(((run?.wave ?? 1)) / 5) * 5}`
                 }
               </div>
             </div>
@@ -1102,6 +1164,11 @@ export class GameApp {
             <div class="top-group" style="justify-content:flex-end;">
               <button type="button" data-action="open-meta">UPGRADE TREE</button>
               <button type="button" data-action="open-hub">STAGE HUB</button>
+              ${
+                run.runResult.won && !run.endlessMode
+                  ? `<button type="button" style="border-color:var(--prism); background:#164e63;" data-action="enter-endless">ENTER ENDLESS MODE</button>`
+                  : ''
+              }
               <button type="button" class="spin-btn" style="min-height:44px;" data-action="start-run">RETRY STAGE</button>
             </div>
           </div>
@@ -1139,6 +1206,23 @@ export class GameApp {
             break;
           case 'toggle-speed':
             this.toggleSpeed();
+            break;
+          case 'toggle-auto':
+            this.toggleAutoWave();
+            break;
+          case 'enter-endless':
+            if (this.run && this.run.runResult?.won) {
+              this.run.endlessMode = true;
+              this.run.wave += 1;
+              this.run.spinsThisWave = 0;
+              this.run.phase = 'prep';
+              this.run.runResult = null;
+              this.activeModal = 'none';
+              this.sound.playPromote();
+              this.showToast('ENDLESS MODE ACTIVATED! Push past Wave ' + this.run.maxWaves + '!');
+              this.render();
+              this.scene?.syncFromBridge();
+            }
             break;
           case 'open-shop':
             this.openModal('shop');

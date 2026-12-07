@@ -402,26 +402,53 @@ def place_split_pose(
     return frame
 
 
+def make_strike_tilt(sprite: Image.Image, angle_deg: float, max_w: int, max_h: int) -> Image.Image:
+    """Tilt sprite slightly for windup/strike frames while preserving baseline feet contact."""
+    rot = sprite.rotate(angle_deg, resample=Image.Resampling.NEAREST, expand=True)
+    bbox = rot.getchannel("A").getbbox()
+    if not bbox:
+        return sprite
+    rot = rot.crop(bbox)
+    if rot.width > max_w or rot.height > max_h:
+        s = min(max_w / rot.width, max_h / rot.height)
+        rot = rot.resize((max(1, round(rot.width * s)), max(1, round(rot.height * s))), Image.Resampling.NEAREST)
+    return rot
+
+
 def draw_pixel_slash(frame: Image.Image, facing_right: bool, color: tuple[int, int, int], intensity: int) -> None:
-    """Draw a sharp crisp 16-bit weapon glint/slash arc on strike frames."""
+    """Draw a bold 16-bit curved crescent weapon slash smear arc on strike frames."""
     px = frame.load()
     fw, fh = frame.size
-    cx = fw - 8 if facing_right else 7
-    cy = fh // 2
+    is_boss = fw >= 72
     d = 1 if facing_right else -1
+    cx = (fw - 11 if facing_right else 10) if not is_boss else (fw - 18 if facing_right else 17)
+    cy = int(fh * 0.56)
+    rad_y = 14 if is_boss else 8
+
+    def put(x: int, y: int, col: tuple[int, int, int, int]) -> None:
+        if 0 <= x < fw and 0 <= y < fh:
+            px[x, y] = col
+
     if intensity == 1:
-        pts = [(cx, cy - 8), (cx + d * 2, cy - 5), (cx + d * 3, cy - 1), (cx + d * 2, cy + 3), (cx, cy + 6)]
-        for x, y in pts:
-            if 0 <= x < fw and 0 <= y < fh:
-                px[x, y] = color + (255,)
-                if 0 <= x - d < fw:
-                    px[x - d, y] = (255, 255, 255, 255)
-    elif intensity == 2:
-        for dy in (-4, 0, 4):
-            x = cx + d * 2
+        for dy in range(-rad_y, rad_y + 1):
+            t = dy / max(1, rad_y)
+            curve = round((1.0 - t * t) * (8 if is_boss else 5))
+            x = cx + d * curve
             y = cy + dy
-            if 0 <= x < fw and 0 <= y < fh:
-                px[x, y] = color + (255,)
+            put(x, y, (255, 255, 255, 255))
+            put(x + d, y, color + (255,))
+            put(x - d, y, color + (235,))
+            if abs(dy) <= rad_y // 2:
+                put(x + d * 2, y, color + (190,))
+                put(x - d * 2, y, (24, 18, 32, 220))
+    elif intensity == 2:
+        for dy in range(-rad_y + 2, rad_y - 1, 2):
+            t = dy / max(1, rad_y)
+            curve = round((1.0 - t * t) * (6 if is_boss else 4))
+            x = cx + d * curve
+            y = cy + dy
+            put(x, y, color + (230,))
+            put(x + d, y, (255, 255, 255, 200))
 
 
 def draw_sparkles(frame: Image.Image, color: tuple[int, int, int], phase: int, baseline: int) -> None:
@@ -460,6 +487,12 @@ def build_20_frame_sheet(
     gold_glow = tint_overlay(base_sprite, (253, 224, 71), 0.34)
     skill_glow = tint_overlay(base_sprite, skill_rgb, 0.32)
 
+    # Distinct windup & forward strike tilts for unmistakable melee/monster attack choreography
+    mw, mh = fw - 4, fh - 4
+    windup_pose = make_strike_tilt(base_sprite, 10 if facing_right else -10, mw, mh)
+    strike_pose = make_strike_tilt(base_sprite, -13 if facing_right else 13, mw, mh)
+    follow_pose = make_strike_tilt(base_sprite, -6 if facing_right else 6, mw, mh)
+
     specs: list[tuple[Image.Image, int, int, int, int, str]] = [
         # Row 0: idle_0..3 (subtle breathing while boots remain planted!)
         (base_sprite, 0, 0, 0, 0, "none"),
@@ -471,10 +504,10 @@ def build_20_frame_sheet(
         (base_sprite, d * 1, -2, 0, -2, "none"),
         (base_sprite, 0, 1, 0, 0, "none"),
         (base_sprite, -d * 1, -2, 0, -2, "none"),
-        # Row 2: attack_0..3 (anticipation -> strike lunge + slash glint -> follow-through -> recover)
-        (base_sprite, -d * 2, 1, -d * 1, 0, "none"),
-        (base_sprite, d * 4, -1, d * 3, -1, "slash_1"),
-        (base_sprite, d * 3, 0, d * 2, 0, "slash_2"),
+        # Row 2: attack_0..3 (windup tilt back -> heavy forward slash lunge + crescent -> follow-through -> recover)
+        (windup_pose, -d * 3, 1, -d * 2, 0, "none"),
+        (strike_pose, d * 5, -2, d * 4, -1, "slash_1"),
+        (follow_pose, d * 4, 0, d * 3, 0, "slash_2"),
         (base_sprite, d * 1, 0, d * 1, 0, "none"),
         # Row 3: hit_0..1, absorb_0..1
         (hit_hard, -d * 3, -1, -d * 2, 0, "none"),
@@ -1022,6 +1055,14 @@ def main() -> None:
         ally_showcase[unit["id"]] = rimmed
 
     # 4. Process all 24 enemies
+    enemy_slash_rgb: dict[int, tuple[int, int, int]] = {
+        1: (74, 222, 128),
+        2: (56, 189, 248),
+        3: (251, 191, 36),
+        4: (45, 212, 191),
+        5: (249, 115, 22),
+        6: (232, 121, 249),
+    }
     enemy_showcase: dict[str, Image.Image] = {}
     for enemy in manifest["enemies"]:
         st = int(enemy["stage"])
@@ -1032,7 +1073,7 @@ def main() -> None:
         rim = (244, 63, 94) if et == "elite" else (None if et == "grunt" else (245, 158, 11) if et == "brute" else (168, 85, 247))
         rimmed = add_pixel_rim(sp, rim)
         fw, fh = enemy["assets"]["frame_w"], enemy["assets"]["frame_h"]
-        sheet = build_20_frame_sheet(rimmed, fw, fh, 44, False, (239, 68, 68))
+        sheet = build_20_frame_sheet(rimmed, fw, fh, 44, False, enemy_slash_rgb.get(st, (251, 146, 60)))
         out_sheet = PUBLIC / enemy["assets"]["sheet"]
         out_sheet.parent.mkdir(parents=True, exist_ok=True)
         sheet.save(out_sheet, optimize=True)

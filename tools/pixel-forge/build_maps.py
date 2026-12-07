@@ -145,6 +145,13 @@ def paint_ground(
 
 
 def build_wasteland() -> Image.Image:
+    raw_wasteland = ROOT / "output" / "ai_raw" / "user_wasteland_map.jpg"
+    if raw_wasteland.is_file():
+        src = Image.open(raw_wasteland).convert("RGBA")
+        # Crop slightly from bottom so exact 460:296 aspect preserves sunset sky, cliffs, arch, skull & sand lane
+        cropped = src.crop((0, 0, src.width, min(src.height, round(src.width * 296 / 460))))
+        return cropped.resize((460, 296), Image.Resampling.LANCZOS)
+
     w, h = 230, 148
     im = Image.new("RGBA", (w, h), (0, 0, 0, 255))
     px = im.load()
@@ -447,7 +454,7 @@ def main() -> None:
     }
     for stage_id, fn in builders.items():
         base = fn()
-        full = base.resize((460, 296), Image.Resampling.NEAREST)
+        full = base if base.size == (460, 296) else base.resize((460, 296), Image.Resampling.NEAREST)
         full.save(MAPS_DIR / f"{stage_id}.png", optimize=True)
 
     (MAPS_DIR / "maps_manifest.json").write_text(

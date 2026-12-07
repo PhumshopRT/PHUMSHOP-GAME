@@ -206,6 +206,7 @@ export interface UnitInstance {
   hitFlashTimer: number;
   animState: 'idle' | 'walk' | 'attack' | 'hit' | 'absorb' | 'skill';
   animTimer: number;
+  attackSeq: number;
   killCount: number;
 }
 
@@ -228,6 +229,7 @@ export interface EnemyInstance {
   hitFlashTimer: number;
   animState: 'idle' | 'walk' | 'attack' | 'hit' | 'skill';
   animTimer: number;
+  attackSeq: number;
   goldReward: number;
 }
 
@@ -339,6 +341,8 @@ export interface RunState {
   pendingImprint: PendingImprintChoice | null;
   pendingPromotion: PendingPromotionChoice | null;
   pendingAwakening: PendingAwakeningChoice | null;
+  endlessMode: boolean;
+  autoWave: boolean;
   runResult: {
     won: boolean;
     reason: string;

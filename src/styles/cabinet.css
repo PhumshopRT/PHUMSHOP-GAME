@@ -155,6 +155,16 @@ input:focus-visible {
   color: #fca5a5;
 }
 
+.wave-pip.boss {
+  border-color: var(--gold-base);
+  color: var(--gold-hi);
+}
+
+.wave-pip.passed {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
 .wave-pip.current {
   background: var(--gold-base);
   color: #14121d;

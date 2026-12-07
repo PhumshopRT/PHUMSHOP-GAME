@@ -16,6 +16,10 @@ export interface WaveRuntime {
   isBossWave: boolean;
   enemies: EnemyInstance[];
   spawnQueue: Array<{ delay: number; def: EnemyDef }>;
+  totalEnemies: number;
+  defeatedCount: number;
+  bossName: string | null;
+  timeLimit: number;
   elapsed: number;
   finished: boolean;
   won: boolean;
@@ -36,9 +40,9 @@ function nextEnemyUid(): string {
 }
 
 export function isJudgmentOrBossWave(run: RunState): { isJudgment: boolean; isBoss: boolean } {
-  const stage = STAGES_BY_ID[run.stageId];
-  const isBoss = run.wave >= run.maxWaves || (run.wave === 20 && run.maxWaves > 20);
-  const isJudgment = Boolean(stage?.judgmentWaves.includes(run.wave)) || isBoss;
+  // Exact Slotbound cadence: Judgment Waves at 5, 15, 25... Boss Waves at 10, 20, 30...
+  const isBoss = run.wave > 0 && run.wave % 10 === 0;
+  const isJudgment = !isBoss && run.wave > 0 && run.wave % 10 === 5;
   return { isJudgment, isBoss };
 }
 
@@ -53,40 +57,54 @@ export function createWaveRuntime(
 
   const { isJudgment, isBoss } = isJudgmentOrBossWave(run);
   const diffMult = DIFF_MULT[run.difficulty];
-  const waveScale = (1 + (run.wave - 1) * 0.22) * diffMult * (isJudgment ? 1.22 : 1.0);
+  const endlessScale = run.endlessMode ? 1 + Math.max(0, run.wave - run.maxWaves) * 0.25 : 1;
+  const waveScale = (1 + (run.wave - 1) * 0.22) * diffMult * (isJudgment ? 1.18 : 1.0) * endlessScale;
 
-  const count = isBoss ? 5 : Math.min(18, 4 + Math.floor(run.wave * 0.85));
+  // Judgment = dense horde rush (no boss); Boss = towering stage colossus + 4 guards
+  const count = isBoss
+    ? 4
+    : isJudgment
+      ? Math.min(34, 14 + Math.floor(run.wave * 0.85))
+      : Math.min(18, 4 + Math.floor(run.wave * 0.85));
+
   const spawnQueue: Array<{ delay: number; def: EnemyDef }> = [];
+  const interval = isBoss ? 0.85 : isJudgment ? 0.36 : 0.68;
 
   for (let i = 0; i < count; i++) {
     let candidates = pool;
-    if (run.wave < 3) {
+    if (!isJudgment && run.wave < 2) {
       const grunts = pool.filter((e) => e.archetype === 'grunt');
       if (grunts.length > 0) candidates = grunts;
-    } else if (run.wave < 6) {
+    } else if (!isJudgment && run.wave < 4) {
       const early = pool.filter((e) => e.archetype === 'grunt' || e.archetype === 'ranged');
       if (early.length > 0) candidates = early;
+    } else if (run.wave < 6) {
+      const mid = pool.filter((e) => e.archetype !== 'elite');
+      if (mid.length > 0) candidates = mid;
     }
     const def = candidates[Math.floor(rng() * candidates.length)];
     spawnQueue.push({
-      delay: 0.35 + i * (isBoss ? 0.9 : 0.72),
+      delay: 0.3 + i * interval,
       def: {
         ...def,
         base_stats: {
           ...def.base_stats,
           hp: Math.round(def.base_stats.hp * waveScale),
-          atk: Math.round(def.base_stats.atk * (1 + (run.wave - 1) * 0.14) * diffMult)
+          atk: Math.round(def.base_stats.atk * (1 + (run.wave - 1) * 0.14) * diffMult * endlessScale),
+          move_speed: isJudgment ? Math.round(def.base_stats.move_speed * 1.18) : def.base_stats.move_speed
         }
       }
     });
   }
 
+  let bossName: string | null = null;
   if (isBoss) {
     const bossDef = catalog.bossesById[stage.bossId] ?? catalog.bosses[0];
     if (bossDef) {
-      const bossWaveScale = (1 + (run.wave - 1) * 0.12) * diffMult;
+      bossName = bossDef.name;
+      const bossWaveScale = (1 + (run.wave - 1) * 0.14) * diffMult * endlessScale;
       spawnQueue.push({
-        delay: 1.6,
+        delay: 1.4,
         def: {
           ...bossDef,
           base_stats: {
@@ -107,6 +125,10 @@ export function createWaveRuntime(
     isBossWave: isBoss,
     enemies: [],
     spawnQueue,
+    totalEnemies: spawnQueue.length,
+    defeatedCount: 0,
+    bossName,
+    timeLimit: isBoss ? 65 : isJudgment ? 55 : 45,
     elapsed: 0,
     finished: false,
     won: false,
@@ -169,6 +191,7 @@ export function stepCombatSim(
       hitFlashTimer: 0,
       animState: 'walk',
       animTimer: 0,
+      attackSeq: 0,
       goldReward: next.def.gold_reward
     });
   }
@@ -210,6 +233,7 @@ export function stepCombatSim(
         unit.attackCooldown = 1 / Math.max(0.2, stats.atkSpeed);
         unit.animState = 'skill';
         unit.animTimer = 0.35;
+        unit.attackSeq += 1;
         events.push({
           type: 'heal',
           x: injured.x,
@@ -251,6 +275,7 @@ export function stepCombatSim(
       unit.attackCooldown = 1 / Math.max(0.25, stats.atkSpeed);
       unit.animState = 'attack';
       unit.animTimer = 0.32;
+      unit.attackSeq += 1;
 
       const shots = 1 + stats.extraProjectiles;
       for (let s = 0; s < shots; s++) {
@@ -343,6 +368,7 @@ export function stepCombatSim(
   for (let i = runtime.enemies.length - 1; i >= 0; i--) {
     const enemy = runtime.enemies[i];
     if (enemy.hp <= 0) {
+      runtime.defeatedCount += 1;
       run.gold += enemy.goldReward;
       runtime.goldEarned += enemy.goldReward;
       events.push({
@@ -390,23 +416,12 @@ export function stepCombatSim(
       if (enemy.attackCooldown <= 0) {
         enemy.attackCooldown = 1 / Math.max(0.25, enemy.atkSpeed);
         enemy.animState = 'attack';
-        enemy.animTimer = 0.32;
+        enemy.animTimer = 0.34;
+        enemy.attackSeq += 1;
 
         const targetStats = statsMap.get(targetAlly.uid);
         const dr = targetStats ? targetStats.damageReduction : 0;
         let incoming = Math.max(1, Math.round(enemy.atk * (1 - dr)));
-
-        if (targetAlly.shield > 0) {
-          const blocked = Math.min(targetAlly.shield, incoming);
-          targetAlly.shield -= blocked;
-          incoming -= blocked;
-          events.push({
-            type: 'block',
-            x: targetAlly.x,
-            y: targetAlly.y,
-            fxKey: 'shield-block'
-          });
-        }
 
         if (enemy.archetype === 'ranged') {
           events.push({
@@ -420,20 +435,34 @@ export function stepCombatSim(
           });
         }
 
+        const enemyFx = enemy.isBoss
+          ? 'ground-slam'
+          : enemy.archetype === 'brute'
+            ? 'heavy-cleave'
+            : enemy.archetype === 'ranged'
+              ? 'zap-hit'
+              : enemy.archetype === 'elite'
+                ? 'double-slash'
+                : 'sword-slash';
+
+        if (targetAlly.shield > 0) {
+          const blocked = Math.min(targetAlly.shield, incoming);
+          targetAlly.shield -= blocked;
+          incoming -= blocked;
+          events.push({
+            type: 'block',
+            x: targetAlly.x,
+            y: targetAlly.y,
+            fxKey: 'shield-block',
+            flipX: true
+          });
+        }
+
         if (incoming > 0) {
           targetAlly.hp -= incoming;
           targetAlly.hitFlashTimer = 0.14;
           targetAlly.animState = 'hit';
           targetAlly.animTimer = 0.2;
-          const enemyFx = enemy.isBoss
-            ? 'ground-slam'
-            : enemy.archetype === 'brute'
-              ? 'heavy-cleave'
-              : enemy.archetype === 'ranged'
-                ? 'zap-hit'
-                : enemy.archetype === 'elite'
-                  ? 'sword-slash'
-                  : 'hit-spark';
           events.push({
             type: 'hit',
             x: targetAlly.x,
@@ -443,6 +472,31 @@ export function stepCombatSim(
             flipX: true,
             isBoss: enemy.isBoss
           });
+        } else {
+          // Even when shielded, show monster strike FX so enemy swings are always animated
+          events.push({
+            type: 'attack',
+            x: targetAlly.x,
+            y: targetAlly.y,
+            fxKey: enemyFx,
+            flipX: true,
+            isBoss: enemy.isBoss
+          });
+        }
+
+        // Boss triggers sweeping ground slam cleave every 3rd attack
+        if (enemy.isBoss && enemy.attackSeq % 3 === 0) {
+          for (const extraAlly of run.units) {
+            if (extraAlly.uid === targetAlly.uid || extraAlly.hp <= 0) continue;
+            if (Math.hypot(extraAlly.x - enemy.x, extraAlly.y - enemy.y) <= 68) {
+              const aoeDmg = Math.max(1, Math.round(enemy.atk * 0.45));
+              extraAlly.hp = Math.max(0, extraAlly.hp - aoeDmg);
+              extraAlly.hitFlashTimer = 0.14;
+              if (extraAlly.hp <= 0) {
+                events.push({ type: 'ally_die', x: extraAlly.x, y: extraAlly.y, fxKey: 'poof' });
+              }
+            }
+          }
         }
 
         if (targetStats && targetStats.thornsPct > 0) {
@@ -508,6 +562,30 @@ export function stepCombatSim(
       // Let them march to the gate naturally, or speed-clear only if already past gate.
       // Leaving them marching lets the player watch the tense breach animation!
     }
+  }
+
+  // Check wave timer expiry (Slotbound Wave Timer)
+  if (runtime.elapsed >= runtime.timeLimit && (runtime.enemies.length > 0 || runtime.spawnQueue.length > 0) && !runtime.finished) {
+    if (runtime.isJudgment || runtime.isBossWave) {
+      runtime.finished = true;
+      runtime.won = false;
+      runtime.failReason = runtime.isBossWave
+        ? 'Time expired on Boss Wave! Immediate Game Over.'
+        : 'Time expired on Judgment Wave! Immediate Game Over.';
+      events.push({ type: 'judgment_fail', x: 24, y: 170, isBoss: true });
+      return events;
+    }
+    const leakPenalty = Math.max(1, Math.min(run.lives, runtime.enemies.length));
+    run.lives = Math.max(0, run.lives - leakPenalty);
+    runtime.enemies = [];
+    runtime.spawnQueue = [];
+    runtime.finished = true;
+    runtime.won = run.lives > 0;
+    runtime.failReason = run.lives <= 0 ? 'Wave timer expired! All Lives lost.' : null;
+    if (!runtime.won) {
+      events.push({ type: 'leak', x: 24, y: 170, fxKey: 'heart-lost' });
+    }
+    return events;
   }
 
   // Victory condition for this wave

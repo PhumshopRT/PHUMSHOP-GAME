@@ -112,6 +112,8 @@ export function createNewRun(
     pendingImprint: null,
     pendingPromotion: null,
     pendingAwakening: null,
+    endlessMode: false,
+    autoWave: false,
     runResult: null
   };
 
@@ -294,7 +296,7 @@ export function completeWaveVictory(
   const diffFactor = run.difficulty === 'hard' ? 1.5 : run.difficulty === 'normal' ? 1.1 : 0.85;
   const stageFactor = 1 + Math.max(0, stageIdx) * 0.25;
 
-  if (run.wave >= run.maxWaves) {
+  if (!run.endlessMode && run.wave >= run.maxWaves) {
     const originiteEarned = Math.max(8, Math.round(run.wave * 1.4 * diffFactor * stageFactor));
     run.phase = 'victory';
     run.runResult = {
@@ -321,6 +323,13 @@ export function completeWaveVictory(
       campaignWon: true,
       originiteEarned
     };
+  }
+
+  if (run.endlessMode) {
+    meta.bestWaveByStage[run.stageId] = Math.max(
+      meta.bestWaveByStage[run.stageId] ?? 0,
+      run.wave
+    );
   }
 
   run.wave += 1;

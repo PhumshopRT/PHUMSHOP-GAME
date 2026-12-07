@@ -189,6 +189,7 @@ export function createUnitInstance(
     hitFlashTimer: 0,
     animState: 'idle',
     animTimer: 0,
+    attackSeq: 0,
     killCount: 0
   };
 }
