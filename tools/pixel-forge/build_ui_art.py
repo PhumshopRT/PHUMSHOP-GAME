@@ -18,6 +18,7 @@ UI_DIR = ROOT / "public" / "assets" / "ui"
 ICONS_DIR = UI_DIR / "icons"
 ITEMS_DIR = UI_DIR / "items"
 CORES_DIR = UI_DIR / "cores"
+IMPRINTS_DIR = UI_DIR / "imprints"
 
 OUTLINE = (23, 17, 26, 255)
 
@@ -281,6 +282,48 @@ def build_hud_and_nav_icons() -> None:
         d.line([(3, 3), (12, 12)], fill=(239, 68, 68, 255), width=2)
         d.line([(12, 3), (3, 12)], fill=(249, 115, 22, 255), width=2)
 
+    def icon_dps_chart(im, d):
+        d.rectangle([2, 12, 13, 13], fill=(203, 213, 225, 255))
+        d.rectangle([3, 6, 5, 12], fill=(239, 68, 68, 255))
+        d.rectangle([7, 3, 9, 12], fill=(56, 189, 248, 255))
+        d.rectangle([11, 8, 13, 12], fill=(250, 204, 21, 255))
+
+    def icon_faction_flag(im, d):
+        d.rectangle([3, 2, 12, 13], fill=(185, 28, 28, 255))
+        d.polygon([(3, 13), (8, 10), (12, 13)], fill=(30, 20, 32, 255))
+        d.rectangle([5, 3, 10, 9], fill=(245, 158, 11, 255))
+        d.rectangle([7, 4, 8, 8], fill=(254, 240, 138, 255))
+
+    def icon_portal_absorb(im, d):
+        d.ellipse([2, 2, 13, 13], fill=(52, 40, 62, 255))
+        d.ellipse([4, 3, 11, 12], fill=(18, 12, 24, 255))
+        d.rectangle([5, 6, 6, 8], fill=(168, 85, 247, 255))
+        d.rectangle([9, 6, 10, 8], fill=(168, 85, 247, 255))
+        d.point((5, 7), fill=(240, 171, 252, 255))
+        d.point((9, 7), fill=(240, 171, 252, 255))
+
+    def icon_wave_foes_badge(im, d):
+        d.ellipse([2, 2, 13, 13], fill=(64, 54, 76, 255))
+        d.ellipse([4, 4, 11, 11], fill=(148, 163, 156, 255))
+        d.rectangle([5, 6, 6, 8], fill=OUTLINE)
+        d.rectangle([9, 6, 10, 8], fill=OUTLINE)
+        d.polygon([(12, 6), (15, 8), (12, 10)], fill=(239, 68, 68, 255))
+
+    def icon_anvil(im, d):
+        d.polygon([(2, 5), (14, 5), (11, 9), (4, 9)], fill=(148, 163, 184, 255))
+        d.line([(3, 6), (12, 6)], fill=(226, 232, 240, 255))
+        d.rectangle([5, 9, 10, 12], fill=(100, 116, 139, 255))
+        d.rectangle([3, 12, 12, 14], fill=(71, 85, 105, 255))
+
+    def icon_trophy(im, d):
+        d.rectangle([3, 2, 12, 13], fill=(240, 227, 189, 255))
+        d.rectangle([2, 2, 13, 4], fill=(185, 164, 119, 255))
+        d.ellipse([5, 5, 10, 10], fill=(220, 38, 38, 255))
+        d.point((7, 7), fill=(254, 240, 138, 255))
+
+    def icon_play(im, d):
+        d.polygon([(4, 2), (13, 8), (4, 14)], fill=(248, 250, 252, 255))
+
     specs = {
         "hud_gold": icon_gold,
         "hud_heart": icon_heart,
@@ -297,6 +340,13 @@ def build_hud_and_nav_icons() -> None:
         "btn_syn": icon_syn,
         "shop_reroll_dice": icon_dice,
         "shop_ban_cross": icon_ban_cross,
+        "btn_dps_chart": icon_dps_chart,
+        "btn_faction_flag": icon_faction_flag,
+        "portal_absorb": icon_portal_absorb,
+        "wave_foes_badge": icon_wave_foes_badge,
+        "btn_anvil": icon_anvil,
+        "btn_trophy": icon_trophy,
+        "btn_play": icon_play,
     }
     for name, fn in specs.items():
         im, d = new_grid(16)
@@ -529,12 +579,147 @@ def build_core_icons() -> None:
         save_2x(add_outline(im), CORES_DIR / f"{name}.png")
 
 
+def build_imprint_icons() -> None:
+    def imp_bg(d, dark, mid):
+        d.rectangle([2, 2, 17, 17], fill=dark)
+        d.rectangle([3, 3, 16, 16], fill=mid)
+
+    def i_chain(im, d):
+        imp_bg(d, (12, 74, 110, 255), (2, 132, 199, 255))
+        d.polygon([(11, 3), (6, 10), (10, 10), (8, 16), (14, 9), (10, 9)], fill=(224, 242, 254, 255))
+
+    def i_overlord(im, d):
+        imp_bg(d, (146, 64, 14, 255), (217, 119, 6, 255))
+        d.polygon([(4, 14), (4, 7), (7, 10), (10, 5), (13, 10), (16, 7), (16, 14)], fill=(254, 240, 138, 255))
+
+    def i_shadow_clone(im, d):
+        imp_bg(d, (88, 28, 135, 255), (126, 34, 206, 255))
+        d.ellipse([4, 5, 10, 11], fill=(192, 132, 252, 255))
+        d.ellipse([9, 8, 15, 14], fill=(243, 232, 255, 255))
+
+    def i_volley(im, d):
+        imp_bg(d, (120, 82, 34, 255), (180, 128, 56, 255))
+        for dy in (-3, 0, 3):
+            d.line([(4, 13 + dy), (15, 6 + dy)], fill=(254, 240, 138, 255), width=1)
+            d.point((15, 6 + dy), fill=(255, 255, 255, 255))
+
+    def i_vampiric(im, d):
+        imp_bg(d, (127, 29, 29, 255), (185, 28, 28, 255))
+        d.polygon([(5, 5), (7, 13), (9, 5)], fill=(254, 226, 226, 255))
+        d.polygon([(11, 5), (13, 13), (15, 5)], fill=(254, 226, 226, 255))
+
+    def i_frostbite(im, d):
+        imp_bg(d, (14, 116, 144, 255), (8, 145, 178, 255))
+        d.line([(10, 4), (10, 15)], fill=(207, 250, 254, 255), width=2)
+        d.line([(4, 10), (15, 10)], fill=(207, 250, 254, 255), width=2)
+        d.line([(6, 6), (14, 14)], fill=(165, 243, 252, 255), width=1)
+        d.line([(14, 6), (6, 14)], fill=(165, 243, 252, 255), width=1)
+
+    def i_thorns(im, d):
+        imp_bg(d, (63, 98, 18, 255), (101, 163, 13, 255))
+        d.polygon([(5, 15), (7, 5), (9, 15)], fill=(236, 252, 203, 255))
+        d.polygon([(11, 15), (13, 6), (15, 15)], fill=(236, 252, 203, 255))
+
+    def i_executioner(im, d):
+        imp_bg(d, (136, 19, 55, 255), (225, 29, 72, 255))
+        d.line([(5, 15), (14, 5)], fill=(226, 232, 240, 255), width=2)
+        d.polygon([(10, 4), (16, 6), (14, 11)], fill=(248, 250, 252, 255))
+
+    def i_aegis(im, d):
+        imp_bg(d, (30, 58, 138, 255), (37, 99, 235, 255))
+        d.polygon([(5, 5), (14, 5), (14, 11), (10, 15), (5, 11)], fill=(191, 219, 254, 255))
+        d.rectangle([8, 7, 11, 12], fill=(254, 240, 138, 255))
+
+    def i_frenzy(im, d):
+        imp_bg(d, (154, 52, 18, 255), (234, 88, 12, 255))
+        d.polygon([(10, 4), (5, 14), (15, 14)], fill=(254, 215, 170, 255))
+        d.polygon([(10, 7), (7, 14), (13, 14)], fill=(254, 249, 195, 255))
+
+    def i_arcane_echo(im, d):
+        imp_bg(d, (112, 26, 117, 255), (192, 38, 211, 255))
+        d.ellipse([5, 5, 14, 14], outline=(250, 232, 255, 255), width=2)
+        d.ellipse([8, 8, 11, 11], fill=(255, 255, 255, 255))
+
+    def i_midas_touch(im, d):
+        imp_bg(d, (133, 77, 14, 255), (202, 138, 4, 255))
+        d.ellipse([5, 5, 14, 14], fill=(254, 240, 138, 255))
+        d.rectangle([8, 7, 11, 12], fill=(217, 119, 6, 255))
+
+    imprints = {
+        "chain": i_chain,
+        "overlord": i_overlord,
+        "shadow_clone": i_shadow_clone,
+        "volley": i_volley,
+        "vampiric": i_vampiric,
+        "frostbite": i_frostbite,
+        "thorns": i_thorns,
+        "executioner": i_executioner,
+        "aegis": i_aegis,
+        "frenzy": i_frenzy,
+        "arcane_echo": i_arcane_echo,
+        "midas_touch": i_midas_touch,
+    }
+    for name, fn in imprints.items():
+        im, d = new_grid(20)
+        fn(im, d)
+        save_2x(add_outline(im), IMPRINTS_DIR / f"{name}.png")
+
+
+def build_title_bg() -> None:
+    w, h = 240, 135
+    im = Image.new("RGBA", (w, h), (38, 30, 48, 255))
+    d = ImageDraw.Draw(im)
+
+    # Twilight purple gradient bands
+    for y in range(92):
+        ratio = y / 92.0
+        r = int(34 + 34 * ratio)
+        g = int(26 + 24 * ratio)
+        b = int(46 + 26 * ratio)
+        d.line([(0, y), (w, y)], fill=(r, g, b, 255))
+
+    # Crescent moon & faint stars
+    d.ellipse([128, 12, 142, 26], fill=(164, 148, 184, 255))
+    d.ellipse([132, 10, 146, 24], fill=(40, 31, 52, 255))
+    for sx, sy in ((42, 18), (74, 28), (112, 16), (174, 22), (206, 32)):
+        d.point((sx, sy), fill=(216, 204, 232, 255))
+
+    # Distant ruined keep & hills silhouette
+    d.polygon([(0, 92), (38, 58), (82, 74), (132, 62), (186, 76), (240, 56), (240, 96), (0, 96)], fill=(48, 39, 58, 255))
+    d.rectangle([58, 44, 72, 72], fill=(42, 34, 52, 255))
+    d.rectangle([60, 41, 64, 44], fill=(42, 34, 52, 255))
+    d.rectangle([66, 41, 70, 44], fill=(42, 34, 52, 255))
+
+    # Earthy twilight glade floor & stone path
+    d.rectangle([0, 92, w, h], fill=(44, 34, 38, 255))
+    d.ellipse([48, 94, 192, 134], fill=(64, 48, 44, 255))
+    for px, py in ((98, 114), (122, 120), (144, 112), (82, 124), (160, 124)):
+        d.rectangle([px, py, px + 14, py + 6], fill=(82, 68, 72, 255))
+
+    # Cozy glowing campfire bottom-left-center (warm light pool)
+    d.ellipse([36, 92, 82, 126], fill=(92, 52, 36, 255))
+    for lx, ly in ((46, 114), (54, 116), (62, 116), (70, 113)):
+        d.ellipse([lx, ly, lx + 6, ly + 4], fill=(96, 84, 92, 255), outline=OUTLINE)
+    d.polygon([(54, 113), (59, 98), (64, 113)], fill=(249, 115, 22, 255))
+    d.polygon([(56, 113), (59, 102), (62, 113)], fill=(253, 224, 71, 255))
+
+    # Framing gnarled ancient trees left & right
+    d.polygon([(0, 0), (26, 0), (18, 120), (0, 126)], fill=(30, 22, 28, 255))
+    d.polygon([(w, 0), (206, 0), (188, 118), (w, 128)], fill=(28, 20, 26, 255))
+    for cx, cy, rad in ((14, 14, 24), (48, 8, 20), (222, 12, 26), (192, 8, 22)):
+        d.ellipse([cx - rad, cy - rad // 2, cx + rad, cy + rad // 2], fill=(44, 62, 42, 255), outline=OUTLINE)
+
+    save_2x(im, UI_DIR / "title_bg.png")
+
+
 def main() -> None:
     build_skull_topper()
     build_skeleton_shop_bg()
     build_hud_and_nav_icons()
     build_item_icons()
     build_core_icons()
+    build_imprint_icons()
+    build_title_bg()
     print(f"Generated Slotbound pixel UI assets in {UI_DIR}")
 
 

@@ -90,3 +90,21 @@ export const META_TREE: MetaNodeDef[] = [
     requires: 'dormant_power'
   }
 ];
+
+export const META_TREE_LAYOUT: Record<
+  string,
+  { x: number; y: number; branch: 'supply' | 'combat' | 'slot' | 'awakening'; icon: string }
+> = {
+  starting_gold: { x: 32, y: 34, branch: 'supply', icon: 'assets/ui/icons/hud_gold.png' },
+  interest_cap: { x: 16, y: 20, branch: 'supply', icon: 'assets/ui/cores/double_ledger.png' },
+  starting_essence: { x: 18, y: 50, branch: 'supply', icon: 'assets/ui/icons/hud_essence.png' },
+  essence_gain: { x: 30, y: 66, branch: 'supply', icon: 'assets/ui/cores/essence_vein.png' },
+  starting_lives: { x: 50, y: 74, branch: 'combat', icon: 'assets/ui/icons/hud_heart.png' },
+  squad_atk: { x: 68, y: 66, branch: 'combat', icon: 'assets/ui/items/iron_gauntlet.png' },
+  squad_hp: { x: 82, y: 52, branch: 'combat', icon: 'assets/ui/items/steel_cuirass.png' },
+  starting_nudges: { x: 68, y: 34, branch: 'slot', icon: 'assets/ui/icons/btn_nudge_fist.png' },
+  core_fast_charge: { x: 84, y: 22, branch: 'slot', icon: 'assets/ui/cores/echo_reel.png' },
+  command_limit: { x: 50, y: 26, branch: 'awakening', icon: 'assets/ui/items/command_banner.png' },
+  dormant_power: { x: 50, y: 12, branch: 'awakening', icon: 'assets/ui/icons/btn_tree.png' },
+  prism_blessing: { x: 66, y: 12, branch: 'awakening', icon: 'assets/ui/items/fate_stone_prism.png' }
+};

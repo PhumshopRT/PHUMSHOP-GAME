@@ -252,6 +252,23 @@ export function absorbSingleUnit(
 
   const sameClass = donorDef.class === recipDef.class;
   const gainedLv = computeAbsorbGain(donor.absorbLv, donorDef.tier, sameClass);
+  const donorSnapshot = {
+    donor: {
+      ...donor,
+      imprints: [...donor.imprints],
+      awakenings: [...donor.awakenings],
+      awakenedThresholds: [...donor.awakenedThresholds]
+    },
+    prevRecipient: {
+      defId: recipient.defId,
+      absorbLv: recipient.absorbLv,
+      promoXp: recipient.promoXp,
+      promoGoal: recipient.promoGoal,
+      imprints: [...recipient.imprints],
+      awakenings: [...recipient.awakenings],
+      awakenedThresholds: [...recipient.awakenedThresholds]
+    }
+  };
 
   recipient.absorbLv += gainedLv;
   if (recipDef.tier < 5) {
@@ -283,7 +300,8 @@ export function absorbSingleUnit(
       donorName: donorDef.name,
       imprintId: donorImprint,
       canGraft,
-      convertBonusLv: 2
+      convertBonusLv: 2,
+      donorSnapshot
     };
   } else if (
     recipient.imprints.length < maxImprintSlots &&
@@ -298,7 +316,8 @@ export function absorbSingleUnit(
         donorName: donorDef.name,
         imprintId: picked.id,
         canGraft: true,
-        convertBonusLv: 2
+        convertBonusLv: 2,
+        donorSnapshot
       };
     }
   }
@@ -363,13 +382,54 @@ export function resolvePromotionDecision(
 
 export function resolveImprintDecision(
   run: RunState,
-  action: 'graft' | 'convert',
+  action: 'graft' | 'replace' | 'convert' | 'cancel',
   meta: MetaSaveV1,
-  catalog: RosterCatalog
+  catalog: RosterCatalog,
+  replaceSlotIndex = 0
 ): void {
   const pending = run.pendingImprint;
   if (!pending) return;
   const recipient = run.units.find((u) => u.uid === pending.recipientUid);
+
+  if (action === 'cancel') {
+    if (recipient && pending.donorSnapshot) {
+      const snap = pending.donorSnapshot.prevRecipient;
+      recipient.defId = snap.defId;
+      recipient.absorbLv = snap.absorbLv;
+      recipient.promoXp = snap.promoXp;
+      recipient.promoGoal = snap.promoGoal;
+      recipient.imprints = [...snap.imprints];
+      recipient.awakenings = [...snap.awakenings];
+      recipient.awakenedThresholds = [...snap.awakenedThresholds];
+      recipient.animState = 'idle';
+      recipient.animTimer = 0;
+
+      const restoredDonor: UnitInstance = {
+        ...pending.donorSnapshot.donor,
+        imprints: [...pending.donorSnapshot.donor.imprints],
+        awakenings: [...pending.donorSnapshot.donor.awakenings],
+        awakenedThresholds: [...pending.donorSnapshot.donor.awakenedThresholds],
+        animState: 'idle',
+        animTimer: 0
+      };
+      if (!run.units.some((u) => u.uid === restoredDonor.uid)) {
+        run.units.push(restoredDonor);
+      }
+      if (run.pendingPromotion?.unitUid === recipient.uid) {
+        run.pendingPromotion = null;
+      }
+      if (run.pendingAwakening?.unitUid === recipient.uid) {
+        run.pendingAwakening = null;
+      }
+      if (run.cores.includes('nutrient_leaf')) {
+        run.spinsThisWave += 1;
+      }
+    }
+    run.pendingImprint = null;
+    refreshArmyStats(run, meta, catalog, true);
+    return;
+  }
+
   if (recipient) {
     const def = catalog.alliesById[recipient.defId];
     const maxSlots = def
@@ -380,9 +440,16 @@ export function resolveImprintDecision(
       pending.canGraft &&
       recipient.imprints.length < maxSlots &&
       !recipient.imprints.includes(pending.imprintId);
+    const canActuallyReplace =
+      action === 'replace' &&
+      replaceSlotIndex >= 0 &&
+      replaceSlotIndex < recipient.imprints.length &&
+      !recipient.imprints.includes(pending.imprintId);
 
     if (canActuallyGraft) {
       recipient.imprints.push(pending.imprintId);
+    } else if (canActuallyReplace) {
+      recipient.imprints[replaceSlotIndex] = pending.imprintId;
     } else {
       recipient.absorbLv += pending.convertBonusLv;
       if (def && def.tier < 5) {

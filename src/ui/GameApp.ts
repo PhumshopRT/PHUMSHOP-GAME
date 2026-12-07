@@ -3,17 +3,12 @@ import { CORES_BY_ID } from '../data/cores';
 import { FACTIONS } from '../data/factions';
 import { getRosterCatalog } from '../data/fallbackRoster';
 import {
-  getAwakeningText,
   getClassName,
-  getCoreCategoryLabel,
   getCoreText,
   getDifficultyLabel,
   getFactionText,
   getGradeLabel,
-  getImprintRarityLabel,
-  getImprintText,
   getItemText,
-  getMetaNodeText,
   getRoleLabel,
   getStageText,
   getUiStrings,
@@ -21,8 +16,7 @@ import {
 } from '../data/i18n';
 import { IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
-import { META_TREE } from '../data/metaTree';
-import { AWAKENING_THRESHOLDS, computeAbsorbGain, getImprintSlotsForTier, hasPendingChoice } from '../data/progression';
+import { getImprintSlotsForTier, hasPendingChoice } from '../data/progression';
 import { getRarityDisplay, RARITY_BY_TIER, RARITY_TIER_ORDER } from '../data/rarities';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
@@ -47,7 +41,6 @@ import {
   prepareUnitsForCombat,
   rerollShop,
   selectCoreChoice,
-  upgradeSlotLuck,
   useInventoryItem
 } from '../systems/RunManager';
 import { loadMetaSave, resetMetaSave, writeMetaSave } from '../systems/SaveSystem';
@@ -56,10 +49,9 @@ import {
   canSpin,
   computeSummonOdds,
   executeSpin,
-  getSlotLuckUpgradeCost,
   getSpinCost,
-  MAX_SLOT_LUCK_LV,
-  nudgeColumn
+  nudgeColumn,
+  rerollCoreDraft
 } from '../systems/SlotEngine';
 import {
   ClassId,
@@ -73,10 +65,34 @@ import {
   SummonedUnitInfo
 } from '../types/game';
 
+import {
+  DpsMetricTab,
+  renderBestUnitShowcase,
+  renderDpsDrawer
+} from './DpsDrawerView';
+import {
+  getUpcomingWaveFoes,
+  renderAwakeningScrolls,
+  renderCoreDraftScrolls,
+  renderPromotionScrolls
+} from './ScrollChoiceView';
+import {
+  renderAchievementsModal,
+  renderRadialMetaTreeModal,
+  renderTitleScreenModal
+} from './TitleHubView';
+import {
+  renderFloatingImprintBanner,
+  renderLeftUnitPanel,
+  updateHoverTipDom
+} from './UnitPanelView';
+
 type ActiveModal =
   | 'none'
+  | 'title'
   | 'hub'
   | 'meta'
+  | 'achievements'
   | 'settings'
   | 'ban'
   | 'book'
@@ -106,9 +122,19 @@ export class GameApp {
 
   private selectedStage: StageId = 'wasteland';
   private selectedDifficulty: Difficulty = 'normal';
-  private activeModal: ActiveModal = 'hub';
+  private selectedMode: 'campaign' | 'endless' = 'campaign';
+  private activeModal: ActiveModal = 'title';
+  private returnModal: ActiveModal = 'none';
   private stageView: StageView = 'battle';
   private selectedBookClass: ClassId = 'warrior';
+  private leftUnitPanelOpen = false;
+  private unitAwakeTab = 0;
+  private unitStatsPopOpen = false;
+  private dpsDrawerOpen = false;
+  private dpsTab: DpsMetricTab = 'dmg';
+  private focusedMetaNodeId = 'starting_gold';
+  private showWaveFoes = false;
+  private showRarityPop = false;
   private isSpinning = false;
   private spinningCols: [boolean, boolean, boolean] = [false, false, false];
   private landedCols: [boolean, boolean, boolean] = [false, false, false];
@@ -151,7 +177,7 @@ export class GameApp {
     ]);
     this.slotIcons = icons;
     this.run = createNewRun(this.selectedStage, 'normal', this.meta, this.catalog);
-    this.activeModal = 'hub';
+    this.activeModal = 'title';
     this.render();
     this.initPhaser();
     this.bindGlobalKeys();
@@ -169,11 +195,32 @@ export class GameApp {
       onSelectUnit: (uid, openDetails = false) => {
         if (!this.run) return;
         this.run.selectedUnitUid = uid;
-        if (openDetails && !hasPendingChoice(this.run)) {
-          this.activeModal = 'unit';
+        if (uid && openDetails && !hasPendingChoice(this.run)) {
+          this.leftUnitPanelOpen = true;
+          this.unitStatsPopOpen = false;
+          this.activeModal = 'none';
+        } else if (!uid) {
+          this.leftUnitPanelOpen = false;
+          this.unitStatsPopOpen = false;
+          if (this.activeModal === 'unit') {
+            this.activeModal = 'none';
+          }
         }
         this.sound.playUiClick();
         this.render();
+      },
+      onHoverUnit: (uid, pctX = 50, pctY = 50) => {
+        const tipEl = this.root.querySelector<HTMLElement>('#unit-hover-tip');
+        updateHoverTipDom(
+          tipEl,
+          uid,
+          pctX,
+          pctY,
+          this.run,
+          this.meta,
+          this.catalog,
+          this.lang
+        );
       },
       onMoveUnit: (uid, x, y) => {
         if (!this.run) return;
@@ -292,8 +339,18 @@ export class GameApp {
       this.autoWaveTimer = null;
     }
     this.run = createNewRun(this.selectedStage, this.selectedDifficulty, this.meta, this.catalog);
+    const campaignCleared = Object.values(this.meta.bestWaveByStage).some((w) => w >= 20);
+    if (this.selectedMode === 'endless' && campaignCleared) {
+      this.run.endlessMode = true;
+    }
     this.activeModal = 'none';
+    this.returnModal = 'none';
     this.stageView = 'battle';
+    this.leftUnitPanelOpen = false;
+    this.unitStatsPopOpen = false;
+    this.dpsDrawerOpen = false;
+    this.showWaveFoes = false;
+    this.showRarityPop = false;
     this.scene?.setWaveRuntime(null);
     this.render();
     this.scene?.syncFromBridge();
@@ -633,6 +690,15 @@ export class GameApp {
 
   private openModal(modal: ActiveModal): void {
     this.sound.playUiClick();
+    if (
+      (this.activeModal === 'title' || this.activeModal === 'hub') &&
+      modal !== 'title' &&
+      modal !== 'hub'
+    ) {
+      this.returnModal = this.activeModal;
+    } else if (modal === 'title' || modal === 'hub') {
+      this.returnModal = 'none';
+    }
     this.activeModal = modal;
     this.render();
   }
@@ -724,20 +790,17 @@ export class GameApp {
     const isFever = Boolean(run?.lastSpinWasJackpot);
     const isDangerWave = waveStatus.isBoss || waveStatus.isJudgment;
     const liveOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
-    const luckCost = run ? getSlotLuckUpgradeCost(run) : 120;
-    const luckMaxed = (run?.slotLuckLv ?? 0) >= MAX_SLOT_LUCK_LV;
-    const nextLuckOdds =
-      run && !luckMaxed
-        ? computeSummonOdds({ ...run, slotLuckLv: run.slotLuckLv + 1 }, this.meta, 1)
-        : null;
-    const formatSignedDelta = (val: number, digits: number) =>
-      `${val >= 0 ? '+' : ''}${val.toFixed(digits)}%`;
-    const nextLuckDeltaText =
-      liveOdds && nextLuckOdds
-        ? `T2 ${formatSignedDelta(nextLuckOdds.uncommon - liveOdds.uncommon, 1)} | T3 ${formatSignedDelta(nextLuckOdds.rare - liveOdds.rare, 1)} | T4 ${formatSignedDelta(nextLuckOdds.legendary - liveOdds.legendary, 2)} | T5 ${formatSignedDelta(nextLuckOdds.prism - liveOdds.prism, 2)}`
-        : '';
     const selectedRarity = selectedDef ? getRarityDisplay(selectedDef.grade, selectedDef.tier) : null;
     const isShopOpen = Boolean(run && run.phase === 'prep' && this.stageView === 'shop');
+    const imprintRecipient =
+      run?.pendingImprint
+        ? run.units.find((u) => u.uid === run.pendingImprint!.recipientUid) ?? selectedUnit
+        : null;
+    const panelTargetUnit = imprintRecipient ?? (this.leftUnitPanelOpen ? selectedUnit : null);
+    const coreSpinsLeft = Math.max(0, (run?.coreInterval ?? 4) - (run?.spinsTowardCore ?? 0));
+    const coreReadyMinimized = Boolean(run?.pendingCoreDraft && run.coreDraftMinimized);
+    const openShopOffers = run ? run.shopOffers.filter((o) => !o.purchased).length : 0;
+    const upcomingFoes = run ? getUpcomingWaveFoes(run, this.catalog) : [];
 
     // Group distinct consumable items into the 4x2 (8-slot) Pixel Item Tray
     const itemStacks: Array<{ itemId: string; count: number; firstIdx: number }> = [];
@@ -865,152 +928,107 @@ export class GameApp {
 
         <main class="main-arena">
           <div class="left-column">
-            <section class="slot-cabinet ${overCap ? 'over-cap' : ''} ${isFever ? 'fever' : ''} ${isDangerWave ? 'boss-mode' : ''}" aria-label="Slot Machine Cabinet">
-              <div class="cabinet-skull-wrap" aria-hidden="true">
-                <img class="pixel-img cabinet-skull-img" src="./assets/ui/cabinet_skull_topper.png" alt="" />
-              </div>
-
-              <div class="cabinet-top-strip">
-                ${
-                  run?.cores.includes('ban_stamp')
-                    ? `<button type="button" class="strip-badge ban-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>${ui.banBtn}:${run.bannedSymbol ? getClassName(run.bannedSymbol, lang) : ui.banNone}</button>`
-                    : `<div class="strip-badge" title="${ui.nudgesLeft}"><img class="pixel-img" src="./assets/ui/icons/btn_nudge_fist.png" alt="Nudges" width="16" height="16" /><span>${run?.nudgesLeft ?? 0}</span></div>`
-                }
-                <div class="strip-cost" title="${ui.spinBtn(spinCost)}">${overCap ? ui.capTag : isFever ? ui.goldTag : `${spinCost}`}</div>
-                <button type="button" class="strip-book-btn" data-action="open-book" aria-label="${ui.bookTitle}" title="${ui.bookTitle}">
-                  <img class="pixel-img" src="./assets/ui/icons/btn_book.png" alt="Book" width="18" height="18" />
-                </button>
-              </div>
-
-              ${
-                overCap
-                  ? `<div class="cap-alert" role="alert">${ui.capAlert}</div>`
-                  : ''
-              }
-
-              <div class="slot-machine-stage">
-                <div class="slot-frame ${isFever ? 'jackpot' : ''}">
-                  <div class="slot-grid">
-                    ${(this.displayGrid ?? run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
-                      .map((sym: SlotSymbol, idx: number) => {
-                        const col = idx % 3;
-                        const winCls = winningCellSet.has(idx) ? 'winning' : '';
-                        const spinCls = this.spinningCols[col] ? 'rolling' : '';
-                        const landCls = this.landedCols[col] ? 'landed' : '';
-                        return `
-                          <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
-                            <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${getClassName(sym, lang)}" width="38" height="38" />
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                  </div>
-                  ${this.renderPaylineLines()}
+            <div class="left-slot-overlay-host">
+              <section class="slot-cabinet ${overCap ? 'over-cap' : ''} ${isFever ? 'fever' : ''} ${isDangerWave ? 'boss-mode' : ''}" aria-label="Slot Machine Cabinet">
+                <div class="cabinet-skull-wrap" aria-hidden="true">
+                  <img class="pixel-img cabinet-skull-img" src="./assets/ui/cabinet_skull_topper.png" alt="" />
                 </div>
-                <button
-                  type="button"
-                  class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
-                  data-action="spin"
-                  ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
-                  aria-label="${ui.pullLeverLabel} (${spinCost}g)"
-                  title="${ui.pullLeverLabel} (${spinCost}G) [Space]"
-                >
-                  <span class="lever-knob"></span>
-                  <span class="lever-shaft"></span>
-                  <span class="lever-base"></span>
-                </button>
-              </div>
 
-              <div class="slot-controls-col">
-                <div class="nudge-row" aria-label="Reel Nudge Controls">
-                  ${[0, 1, 2]
-                    .map(
-                      (col) => `
+                <div class="cabinet-top-strip">
+                  ${
+                    run?.cores.includes('ban_stamp')
+                      ? `<button type="button" class="strip-badge ban-btn" data-action="open-ban" ${run.phase !== 'prep' ? 'disabled' : ''}>${ui.banBtn}:${run.bannedSymbol ? getClassName(run.bannedSymbol, lang) : ui.banNone}</button>`
+                      : `<div class="strip-badge" title="${ui.nudgesLeft}"><img class="pixel-img" src="./assets/ui/icons/btn_nudge_fist.png" alt="Nudges" width="16" height="16" /><span>${run?.nudgesLeft ?? 0}</span></div>`
+                  }
+                  <div class="strip-cost" title="${ui.spinBtn(spinCost)}">${overCap ? ui.capTag : isFever ? ui.goldTag : `${spinCost}`}</div>
+                  <div class="cabinet-book-wrap">
                     <button
                       type="button"
-                      class="nudge-btn"
-                      data-action="nudge"
-                      data-col="${col}"
-                      ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || pendingBlocked || this.isSpinning ? 'disabled' : ''}
-                      aria-label="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
-                      title="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
+                      class="strip-book-btn ${this.showRarityPop ? 'active' : ''}"
+                      data-action="toggle-rarity-pop"
+                      aria-label="${ui.rarityRatesTitle}"
+                      title="${ui.rarityRatesTitle}"
                     >
-                      <span class="nudge-arrow">&#9660;</span>
+                      <img class="pixel-img" src="./assets/ui/icons/btn_book.png" alt="${ui.rarityRatesTitle}" width="18" height="18" />
                     </button>
-                  `
-                    )
-                    .join('')}
-                </div>
-
-                <div class="odds-strip ${run?.goldenLeverActive ? 'lever-hot' : ''}" title="${ui.oddsTitle}">
-                  <span style="color:#e2e8f0;">T1 ${liveOdds ? liveOdds.common.toFixed(1) : '81.9'}%</span>
-                  <span style="color:#4ade80;">T2 ${liveOdds ? liveOdds.uncommon.toFixed(1) : '15.0'}%</span>
-                  <span style="color:#c084fc;">T3 ${liveOdds ? liveOdds.rare.toFixed(1) : '3.0'}%</span>
-                  <span style="color:#fbbf24;">T4 ${liveOdds ? liveOdds.legendary.toFixed(2) : '0.10'}%</span>
-                  <span style="color:#67e8f9;">T5 ${liveOdds ? liveOdds.prism.toFixed(2) : '0.02'}%</span>
-                </div>
-
-                <div class="core-meter" title="${ui.coreMeterTip}">
-                  <span>${ui.coreMeterLabel}</span>
-                  <div class="meter-bar" aria-hidden="true">
-                    <div class="meter-fill" style="width:${Math.min(100, ((run?.spinsTowardCore ?? 0) / (run?.coreInterval ?? 4)) * 100)}%"></div>
+                    <div class="rarity-hover-popover ${this.showRarityPop ? 'pinned' : ''}" role="region" aria-label="${ui.rarityRatesTitle}">
+                      <div class="rhp-title">${ui.rarityRatesTitle}</div>
+                      <div class="rhp-row"><span style="color:#e2e8f0;">${getGradeLabel('normal', 1, lang)} (T1)</span><strong>${liveOdds ? liveOdds.common.toFixed(2) : '81.88'}%</strong></div>
+                      <div class="rhp-row"><span style="color:#4ade80;">${getGradeLabel('advanced', 2, lang)} (T2)</span><strong>${liveOdds ? liveOdds.uncommon.toFixed(2) : '15.00'}%</strong></div>
+                      <div class="rhp-row"><span style="color:#c084fc;">${getGradeLabel('rare', 3, lang)} (T3)</span><strong>${liveOdds ? liveOdds.rare.toFixed(2) : '3.00'}%</strong></div>
+                      <div class="rhp-row"><span style="color:#fbbf24;">${getGradeLabel('legendary', 4, lang)} (T4)</span><strong>${liveOdds ? liveOdds.legendary.toFixed(2) : '0.10'}%</strong></div>
+                      <div class="rhp-row"><span style="color:#67e8f9;">${getGradeLabel('prism', 5, lang)} (T5)</span><strong>${liveOdds ? liveOdds.prism.toFixed(2) : '0.02'}%</strong></div>
+                      <div class="rhp-note">${ui.jackpotNote}</div>
+                    </div>
                   </div>
-                  <span>${run?.spinsTowardCore ?? 0}/${run?.coreInterval ?? 4}</span>
                 </div>
 
-                <div class="cabinet-actions">
-                  <button
-                    type="button"
-                    class="spin-btn"
-                    data-action="spin"
-                    ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
-                  >
-                    ${
-                      this.isSpinning
-                        ? ui.spinning
-                        : spinCheck.ok
-                          ? ui.spinBtn(spinCost)
-                          : overCap
-                            ? ui.capExceedShort
-                            : localizeReason(spinCheck.reason ?? ui.toastCannotSpin, lang)
-                    }
-                  </button>
-                  <button
-                    type="button"
-                    class="start-wave-btn ${isDangerWave ? 'judgment' : ''}"
-                    data-action="start-wave"
-                    ${!run || run.phase !== 'prep' || run.units.length === 0 || pendingBlocked ? 'disabled' : ''}
-                  >
-                    ${
-                      run?.phase === 'combat'
-                        ? ui.fighting
-                        : waveStatus.isBoss
-                          ? ui.bossFightBtn
-                          : waveStatus.isJudgment
-                            ? ui.hordeFightBtn
-                            : ui.fightBtn
-                    }
-                  </button>
-                  <button
-                    type="button"
-                    class="${run?.absorbMode ? 'toggle-active' : ''}"
-                    data-action="toggle-absorb"
-                    ${!run || run.phase !== 'prep' ? 'disabled' : ''}
-                  >
-                    ${run?.absorbMode ? ui.absorbOn : ui.absorbOff}
-                  </button>
-                  <button
-                    type="button"
-                    class="luck-btn"
-                    data-action="upgrade-luck"
-                    title="${luckMaxed ? ui.luckMaxTip : ui.nextLuckNote((run?.slotLuckLv ?? 0) + 1, nextLuckDeltaText)}"
-                    ${!run || run.phase !== 'prep' || luckMaxed || pendingBlocked || run.gold < luckCost ? 'disabled' : ''}
-                  >
-                    ${luckMaxed ? ui.luckMaxBtn(MAX_SLOT_LUCK_LV) : ui.luckBtn(run?.slotLuckLv ?? 0, MAX_SLOT_LUCK_LV, luckCost)}
-                  </button>
+                ${
+                  overCap
+                    ? `<div class="cap-alert" role="alert">${ui.capAlert}</div>`
+                    : ''
+                }
+
+                <div class="slot-machine-stage">
+                  <div class="slot-frame ${isFever ? 'jackpot' : ''}">
+                    <div class="slot-grid">
+                      ${(this.displayGrid ?? run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
+                        .map((sym: SlotSymbol, idx: number) => {
+                          const col = idx % 3;
+                          const winCls = winningCellSet.has(idx) ? 'winning' : '';
+                          const spinCls = this.spinningCols[col] ? 'rolling' : '';
+                          const landCls = this.landedCols[col] ? 'landed' : '';
+                          return `
+                            <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
+                              <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${getClassName(sym, lang)}" width="38" height="38" />
+                            </div>
+                          `;
+                        })
+                        .join('')}
+                    </div>
+                    ${this.renderPaylineLines()}
+                  </div>
+                  <div class="lever-col">
+                    <button
+                      type="button"
+                      class="slot-lever-btn ${this.isSpinning ? 'pulled' : ''}"
+                      data-action="spin"
+                      ${!spinCheck.ok || this.isSpinning ? 'disabled' : ''}
+                      aria-label="${ui.pullLeverLabel} (${spinCost}g)"
+                      title="${ui.cabinetPullTip} (${spinCost}G)"
+                    >
+                      <span class="lever-knob"></span>
+                      <span class="lever-shaft"></span>
+                      <span class="lever-base"></span>
+                    </button>
+                    <span class="lever-cost-tag">${this.isSpinning ? '...' : `${spinCost}G`}</span>
+                  </div>
                 </div>
-              </div>
-            </section>
+
+                <div class="slot-controls-col">
+                  <div class="nudge-row" aria-label="Reel Nudge Controls">
+                    ${[0, 1, 2]
+                      .map(
+                        (col) => `
+                      <button
+                        type="button"
+                        class="nudge-btn"
+                        data-action="nudge"
+                        data-col="${col}"
+                        ${!run || run.phase !== 'prep' || run.nudgesLeft <= 0 || overCap || pendingBlocked || this.isSpinning ? 'disabled' : ''}
+                        aria-label="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
+                        title="${ui.nudgeColTip(col + 1, run?.nudgesLeft ?? 0)}"
+                      >
+                        <span class="nudge-arrow">&#9660;</span>
+                      </button>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                  <div class="cabinet-plate">${ui.cabinetPullTip}</div>
+                </div>
+              </section>
+            </div>
 
             <section class="item-tray" aria-label="Items Tray">
               <div class="item-tray-grid">
@@ -1040,6 +1058,19 @@ export class GameApp {
               </div>
               <div class="tray-side-cap" title="${ui.trayCapTip}">${itemStacks.length}/8</div>
             </section>
+            ${
+              panelTargetUnit && run
+                ? renderLeftUnitPanel({
+                    run,
+                    meta: this.meta,
+                    catalog: this.catalog,
+                    lang,
+                    unit: panelTargetUnit,
+                    awakeTab: this.unitAwakeTab,
+                    showStatsPopover: this.unitStatsPopOpen
+                  })
+                : ''
+            }
           </div>
 
           <section class="right-stage-area" aria-label="2D Battlefield and Controls">
@@ -1059,30 +1090,96 @@ export class GameApp {
                     : ''
                 }
                 <div class="battle-header">
-                  <div class="wave-banner ${isDangerWave ? 'judgment' : ''}">
-                    ${
-                      isShopOpen
-                        ? ui.shopHeader(run?.essence ?? 0)
-                        : waveStatus.isBoss
-                          ? ui.bossWaveHeader(run?.wave ?? 1)
-                          : waveStatus.isJudgment
-                            ? ui.judgmentWaveHeader(run?.wave ?? 1)
-                            : ui.normalWaveHeader(run?.wave ?? 1)
-                    }
+                  <div class="bh-left">
+                    <button
+                      type="button"
+                      class="core-badge-btn ${coreReadyMinimized ? 'ready' : ''}"
+                      data-action="open-core-draft"
+                      title="${coreReadyMinimized ? ui.coreReadyBadge : ui.coreCountdownTip(coreSpinsLeft)}"
+                    >
+                      <span class="core-gem">◆</span>
+                      <span>${coreReadyMinimized ? ui.coreReadyBadge : `${coreSpinsLeft}`}</span>
+                    </button>
+                    <div class="wave-banner ${isDangerWave ? 'judgment' : ''}">
+                      ${
+                        isShopOpen
+                          ? ui.shopHeader(run?.essence ?? 0)
+                          : waveStatus.isBoss
+                            ? ui.bossWaveHeader(run?.wave ?? 1)
+                            : waveStatus.isJudgment
+                              ? ui.judgmentWaveHeader(run?.wave ?? 1)
+                              : ui.normalWaveHeader(run?.wave ?? 1)
+                      }
+                    </div>
                   </div>
-                  <div class="art-status" id="combat-wave-status">
-                    ${
-                      isShopOpen
-                        ? ui.prepShopTag
-                        : run?.phase === 'combat'
-                          ? ui.engagingWave
-                          : ui.nextCheck(nextCheckWave)
-                    }
+                  <div class="bh-right">
+                    <div class="art-status" id="combat-wave-status">
+                      ${
+                        isShopOpen
+                          ? ui.prepShopTag
+                          : run?.phase === 'combat'
+                            ? ui.engagingWave
+                            : ui.nextCheck(nextCheckWave)
+                      }
+                    </div>
+                    <div class="wave-foes-wrap">
+                      <button
+                        type="button"
+                        class="wave-foes-btn ${this.showWaveFoes ? 'active' : ''}"
+                        data-action="toggle-foes-pop"
+                        aria-label="${ui.nextWaveTitle(run?.wave ?? 1)}"
+                        title="${ui.nextWaveTitle(run?.wave ?? 1)}"
+                      >
+                        <img class="pixel-img" src="./assets/ui/icons/wave_foes_badge.png" alt="${ui.nextWaveTitle(run?.wave ?? 1)}" width="18" height="18" />
+                      </button>
+                      <div class="wave-foes-popover ${this.showWaveFoes ? 'pinned' : ''}" role="region" aria-label="${ui.nextWaveTitle(run?.wave ?? 1)}">
+                        <div class="wfp-title">${ui.nextWaveTitle(run?.wave ?? 1)}</div>
+                        ${upcomingFoes
+                          .map(
+                            (foe) => `
+                          <div class="wfp-row ${foe.isBoss ? 'boss' : ''}">
+                            <img class="pixel-img" src="./${foe.portrait}" alt="${foe.name}" width="22" height="22" />
+                            <div class="wfp-copy">
+                              <div class="wfp-name">${foe.name}</div>
+                              <div class="wfp-stats">♥ ${foe.hp} · ⚔ ${foe.atk}</div>
+                            </div>
+                          </div>
+                        `
+                          )
+                          .join('')}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
                 <div class="stage-viewport-wrap">
                   <div id="battle-canvas-mount" class="canvas-mount ${isShopOpen ? 'stage-hidden' : ''}"></div>
+                  <div id="unit-hover-tip" class="unit-hover-tip hidden" role="status"></div>
+                  ${
+                    run && !isShopOpen
+                      ? renderFloatingImprintBanner(run, lang)
+                      : ''
+                  }
+                  ${
+                    this.dpsDrawerOpen && run && !isShopOpen
+                      ? renderDpsDrawer(run, this.catalog, lang, this.dpsTab)
+                      : ''
+                  }
+                  ${
+                    !isShopOpen && run?.phase === 'prep' && !pendingBlocked
+                      ? `
+                    <button
+                      type="button"
+                      class="portal-absorb-btn ${run.absorbMode ? 'active' : ''}"
+                      data-action="toggle-absorb"
+                      title="${run.absorbMode ? ui.absorbOn : ui.absorbOff}"
+                    >
+                      <img class="pixel-img" src="./assets/ui/icons/portal_absorb.png" alt="${ui.absorbPortalLabel}" width="22" height="22" />
+                      <span>${run.absorbMode ? ui.absorbOn : ui.absorbPortalLabel}</span>
+                    </button>
+                  `
+                      : ''
+                  }
                   ${
                     isShopOpen && run
                       ? `
@@ -1167,13 +1264,13 @@ export class GameApp {
               </div>
 
               <nav class="side-tabs" aria-label="Slotbound Quick Tabs">
-                <button type="button" class="side-tab dark" data-action="open-synergy" title="${ui.synTitle}">
-                  <img class="pixel-img" src="./assets/ui/icons/btn_syn.png" alt="" width="18" height="18" />
-                  <span>${ui.tabSyn}</span>
+                <button type="button" class="side-tab dark ${this.dpsDrawerOpen ? 'active-tab' : ''}" data-action="toggle-dps" title="${ui.dpsHeader}">
+                  <img class="pixel-img" src="./assets/ui/icons/btn_dps_chart.png" alt="" width="18" height="18" />
+                  <span>${ui.tabDps}</span>
                 </button>
-                <button type="button" class="side-tab dark" data-action="open-meta" title="${ui.metaTitle}">
-                  <img class="pixel-img" src="./assets/ui/icons/btn_tree.png" alt="" width="18" height="18" />
-                  <span>${ui.tabTree}</span>
+                <button type="button" class="side-tab dark" data-action="open-synergy" title="${ui.synTitle}">
+                  <img class="pixel-img" src="./assets/ui/icons/btn_faction_flag.png" alt="" width="18" height="18" />
+                  <span>${ui.tabSynergy}</span>
                 </button>
                 <button type="button" class="side-tab cream" data-action="open-book" title="${ui.bookTitle}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_book.png" alt="" width="18" height="18" />
@@ -1182,10 +1279,7 @@ export class GameApp {
                 <button type="button" class="side-tab cream ${isShopOpen ? 'active-tab' : ''}" data-action="toggle-shop" ${!run || run.phase !== 'prep' ? 'disabled' : ''} title="${ui.shopHint}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_shop_bag.png" alt="" width="18" height="18" />
                   <span>${ui.tabShop}</span>
-                </button>
-                <button type="button" class="side-tab cream" data-action="open-hub" title="${ui.stageHubBtn}">
-                  <img class="pixel-img" src="./assets/ui/icons/btn_stage_scroll.png" alt="" width="18" height="18" />
-                  <span>${ui.tabStage}</span>
+                  ${openShopOffers > 0 ? `<span class="tab-count-badge">${openShopOffers}</span>` : ''}
                 </button>
                 <button type="button" class="side-tab cream fight ${isDangerWave ? 'danger' : ''}" data-action="start-wave" ${!run || run.phase !== 'prep' || run.units.length === 0 || pendingBlocked ? 'disabled' : ''} title="${ui.fightBtn}">
                   <img class="pixel-img" src="./assets/ui/icons/btn_swords.png" alt="" width="18" height="18" />
@@ -1196,9 +1290,9 @@ export class GameApp {
 
             <div class="bottom-dock">
               <div class="core-sockets" aria-label="Active Manuals and Cores">
-                <div class="dock-label">${ui.relicsLabel(relicSockets.length)}</div>
+                <div class="dock-label">${lang === 'th' ? `เรลิก & ตำราคลาส (${relicSockets.length}/8)` : `RELICS & MANUALS (${relicSockets.length}/8)`}</div>
                 <div class="sockets-row">
-                  ${Array.from({ length: 6 }, (_, i) => {
+                  ${Array.from({ length: 8 }, (_, i) => {
                     const rel = relicSockets[i];
                     if (!rel) return `<div class="relic-socket empty" title="${ui.emptySocketTip}"></div>`;
                     return `
@@ -1209,7 +1303,7 @@ export class GameApp {
                         data-tip-body="${rel.desc}"
                         title="${rel.name}: ${rel.desc}"
                       >
-                        <img class="pixel-img" src="./${rel.icon}" alt="${rel.name}" width="26" height="26" />
+                        <img class="pixel-img" src="./${rel.icon}" alt="${rel.name}" width="24" height="24" />
                         ${rel.badge ? `<span class="relic-lv">${rel.badge}</span>` : ''}
                       </div>
                     `;
@@ -1227,7 +1321,7 @@ export class GameApp {
                 </div>
               </div>
 
-              <div class="unit-inspector" aria-label="Selected Unit Inspector">
+              <div class="unit-inspector" aria-label="Selected Unit Quick Bar">
                 ${
                   selectedUnit && selectedDef && selectedStats
                     ? (() => {
@@ -1235,60 +1329,30 @@ export class GameApp {
                           selectedDef.imprint_slots,
                           getImprintSlotsForTier(selectedDef.tier)
                         );
-                        const awakeUnlocked = (this.meta.upgrades['dormant_power'] ?? 0) > 0;
-                        const awakeNames = selectedUnit.awakenings
-                          .map((id) => getAwakeningText(id, lang).name);
-                        const awakeText = !awakeUnlocked
-                          ? ui.awakeDormantLocked
-                          : selectedDef.tier < 3
-                            ? ui.awakeUnlockTier3
-                            : awakeNames.length > 0
-                              ? awakeNames.join(', ')
-                              : ui.awakeReady;
-                        const promoDisplay =
-                          selectedDef.tier >= 5 || selectedUnit.promoGoal <= 0
-                            ? `<strong style="color:#67e8f9;">${ui.maxTier}</strong>`
-                            : `${ui.promoLabel} ${selectedUnit.promoXp}/${selectedUnit.promoGoal}`;
                         const selGradeLabel = getGradeLabel(selectedDef.grade, selectedDef.tier, lang);
-                        const selFactionName = selectedDef.faction
-                          ? getFactionText(selectedDef.faction, lang).name
-                          : ui.wildcard;
+                        const unlockedDonors = run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0;
                         return `
                   <div class="inspector-head">
                     <img class="pixel-img portrait-frame" src="./${selectedDef.assets.portrait}" alt="${selectedDef.name}" width="32" height="32" />
                     <div class="inspector-meta">
                       <div class="card-title">
                         <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} [T${selectedDef.tier} ${selGradeLabel}]</span>
-                        <span>${getClassName(selectedDef.class, lang)} | ${selFactionName}</span>
+                        <span>${ui.absorbLv}${selectedUnit.absorbLv} · ${ui.impLabel} ${selectedUnit.imprints.length}/${impMax}</span>
                       </div>
                       <div class="inspector-stats">
-                        <span>${ui.absorbLv}${selectedUnit.absorbLv} | ${promoDisplay} | ${ui.impLabel} ${selectedUnit.imprints.length}/${impMax}</span>
-                        <span>HP ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} | ATK ${selectedStats.atk} | SPD ${selectedStats.atkSpeed}/s | CRIT ${Math.round(selectedStats.crit * 100)}%</span>
-                        <span class="insp-sub">${ui.impLabel}: ${
-                          selectedUnit.imprints.length > 0
-                            ? selectedUnit.imprints
-                                .map((id) => {
-                                  const imp = IMPRINTS_BY_ID[id];
-                                  if (!imp) return id;
-                                  const impLoc = getImprintText(id, lang);
-                                  const impRar = getImprintRarityLabel(imp.tier, lang);
-                                  return `<span style="color:${imp.color};" title="${impLoc.desc}">${impLoc.name} [${impRar}]</span>`;
-                                })
-                                .join(', ')
-                            : ui.none
-                        } | ${ui.awakeLabel}: ${awakeText}</span>
+                        <span>♥ ${Math.round(selectedUnit.hp)}/${selectedStats.maxHp} · ⚔ ${selectedStats.atk} · » ${selectedStats.atkSpeed}/s</span>
                       </div>
                     </div>
                   </div>
                   <div class="inspector-actions">
                     <button type="button" data-action="open-unit-detail">
-                      ${ui.detailsBtn}
+                      ${this.leftUnitPanelOpen ? ui.close : ui.detailsBtn}
                     </button>
                     <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
                       ${selectedUnit.locked ? ui.lockedBtn : ui.lockBtn}
                     </button>
-                    <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || pendingBlocked || (run?.units.filter((u) => !u.locked && u.uid !== selectedUnit.uid).length ?? 0) === 0 ? 'disabled' : ''}>
-                      ${ui.absorbAllBtn}
+                    <button type="button" data-action="hold-absorb" ${run?.phase !== 'prep' || pendingBlocked || unlockedDonors === 0 ? 'disabled' : ''}>
+                      ${ui.holdToAbsorbCount(unlockedDonors)}
                     </button>
                   </div>
                 `;
@@ -1319,124 +1383,47 @@ export class GameApp {
     const lang = this.lang;
     const ui = getUiStrings(lang);
 
-    // Priority blocking gameplay choices (Core Draft / Imprint / Promotion / Awakening)
-    if (run?.pendingCoreDraft) {
-      return `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Core Draft">
-          <div class="modal-box">
-            <div class="modal-header">
-              <h2 class="modal-title">${ui.coreDraftTitle}</h2>
-            </div>
-            <div class="choice-grid">
-              ${run.pendingCoreDraft
-                .map((c) => {
-                  const cText = getCoreText(c.id, lang);
-                  return `
-                <button type="button" class="choice-card" data-action="pick-core" data-id="${c.id}">
-                  <span class="choice-card-title">${cText.name} (${getCoreCategoryLabel(c.category, lang)})</span>
-                  <span class="choice-card-desc">${cText.desc}</span>
-                </button>
-              `;
-                })
-                .join('')}
-            </div>
-          </div>
-        </div>
-      `;
+    // Priority blocking gameplay choices (Parchment Scrolls for Core Draft / Promotion / Awakening)
+    if (run?.pendingCoreDraft && !run.coreDraftMinimized) {
+      return renderCoreDraftScrolls(run, lang);
     }
 
     if (run?.pendingPromotion) {
-      return `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Promotion">
-          <div class="modal-box">
-            <div class="modal-header">
-              <h2 class="modal-title">${ui.promoChoiceTitle}</h2>
-            </div>
-            <div class="choice-grid">
-              ${run.pendingPromotion.options
-                .map((optId) => {
-                  const def = this.catalog.alliesById[optId];
-                  const fac = def?.faction ? getFactionText(def.faction, lang) : null;
-                  const rar = def ? getRarityDisplay(def.grade, def.tier) : RARITY_BY_TIER[2];
-                  const gLabel = def ? getGradeLabel(def.grade, def.tier, lang) : rar.label;
-                  return `
-                    <button type="button" class="choice-card" data-action="pick-promo" data-id="${optId}">
-                      <span class="choice-card-title" style="color:${rar.cssColor};">${def?.name ?? optId}</span>
-                      <span class="choice-card-desc">
-                        T${def?.tier ?? 2} ${gLabel} ${fac ? fac.name : ''} | ATK ${def?.base_stats.atk} | HP ${def?.base_stats.hp}
-                        ${fac ? `(${fac.summary})` : ''}
-                      </span>
-                    </button>
-                  `;
-                })
-                .join('')}
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    if (run?.pendingImprint) {
-      const imp = IMPRINTS_BY_ID[run.pendingImprint.imprintId];
-      const impText = getImprintText(run.pendingImprint.imprintId, lang);
-      const impRar = imp ? ` [${getImprintRarityLabel(imp.tier, lang)}]` : '';
-      return `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Imprint Inherit or Convert">
-          <div class="modal-box">
-            <div class="modal-header">
-              <h2 class="modal-title">${ui.imprintFoundTitle(`${impText.name}${impRar}`)}</h2>
-            </div>
-            <p style="margin:0; font-size:12px;">${impText.desc}</p>
-            <div class="choice-grid">
-              <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="graft" ${!run.pendingImprint.canGraft ? 'disabled' : ''}>
-                <span class="choice-card-title">${ui.graftTitle}</span>
-                <span class="choice-card-desc">${run.pendingImprint.canGraft ? ui.graftDescOk : ui.graftDescFull}</span>
-              </button>
-              <button type="button" class="choice-card" data-action="resolve-imprint" data-mode="convert">
-                <span class="choice-card-title">${ui.convertTitle(run.pendingImprint.convertBonusLv)}</span>
-                <span class="choice-card-desc">${ui.convertDesc}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
+      return renderPromotionScrolls(run, this.catalog, lang);
     }
 
     if (run?.pendingAwakening) {
-      return `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Unit Awakening">
-          <div class="modal-box">
-            <div class="modal-header">
-              <h2 class="modal-title">${ui.awakeningTitle(run.pendingAwakening.threshold)}</h2>
-            </div>
-            <div class="choice-grid">
-              ${run.pendingAwakening.options
-                .map((card) => {
-                  const aText = getAwakeningText(card.id, lang);
-                  return `
-                <button type="button" class="choice-card" data-action="pick-awakening" data-id="${card.id}">
-                  <span class="choice-card-title">${aText.name}</span>
-                  <span class="choice-card-desc">${aText.desc}</span>
-                </button>
-              `;
-                })
-                .join('')}
-            </div>
-          </div>
-        </div>
-      `;
+      return renderAwakeningScrolls(run, lang);
+    }
+
+    if (this.activeModal === 'title') {
+      return renderTitleScreenModal(this.meta, this.run, lang);
     }
 
     if (this.activeModal === 'hub') {
+      const campaignCleared = Object.values(this.meta.bestWaveByStage).some((w) => w >= 20);
       return `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Campaign Hub">
           <div class="modal-box">
             <div class="modal-header">
-              <h1 class="modal-title" style="font-size:15px;">${ui.hubTitle}</h1>
+              <div class="top-group">
+                <button type="button" data-action="open-title">◀ ${ui.backToTitle}</button>
+                <h1 class="modal-title" style="font-size:15px;">${ui.hubTitle}</h1>
+              </div>
               <div class="top-group">
                 <button type="button" class="top-btn" data-action="toggle-lang" aria-label="Switch language TH or EN">${lang === 'th' ? 'TH' : 'EN'}</button>
                 <span class="stat-chip gold">${lang === 'th' ? `ออริจิไนต์: ${this.meta.originite}` : `ORIGINITE: ${this.meta.originite}`}</span>
               </div>
+            </div>
+            <div class="mode-toggle-row">
+              <button type="button" class="mode-card ${this.selectedMode === 'campaign' ? 'active' : ''}" data-action="select-mode" data-mode="campaign">
+                <strong>${ui.modeCampaign}</strong>
+                <span>${ui.modeCampaignDesc}</span>
+              </button>
+              <button type="button" class="mode-card ${this.selectedMode === 'endless' ? 'active' : ''}" data-action="select-mode" data-mode="endless" ${!campaignCleared ? 'disabled' : ''}>
+                <strong>${ui.modeEndless} ${!campaignCleared ? ui.lockedTag : ''}</strong>
+                <span>${ui.modeEndlessDesc}</span>
+              </button>
             </div>
             <div style="font-size:12px; color:var(--text-muted);">
               ${ui.hubIntro}
@@ -1478,37 +1465,11 @@ export class GameApp {
     }
 
     if (this.activeModal === 'meta') {
-      return `
-        <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Originite Upgrade Tree">
-          <div class="modal-box">
-            <div class="modal-header">
-              <h2 class="modal-title">${ui.metaTitle}</h2>
-              <div class="top-group">
-                <span class="stat-chip gold">${lang === 'th' ? `ออริจิไนต์: ${this.meta.originite}` : `ORIGINITE: ${this.meta.originite}`}</span>
-                <button type="button" data-action="close-modal">${ui.close}</button>
-              </div>
-            </div>
-            <div class="choice-grid">
-              ${META_TREE.map((node) => {
-                const nText = getMetaNodeText(node.id, lang);
-                const rank = this.meta.upgrades[node.id] ?? 0;
-                const reqOk = !node.requires || (this.meta.upgrades[node.requires] ?? 0) > 0;
-                const reqName = node.requires ? getMetaNodeText(node.requires, lang).name : '';
-                const maxed = rank >= node.maxRank;
-                const cost = node.cost + rank * 3;
-                const canBuy = reqOk && !maxed && this.meta.originite >= cost;
-                return `
-                  <button type="button" class="choice-card" data-action="buy-meta" data-id="${node.id}" ${!canBuy ? 'disabled' : ''}>
-                    <span class="choice-card-title">${nText.name} (${rank}/${node.maxRank})</span>
-                    <span class="choice-card-desc">${nText.desc}${!reqOk ? ` (${ui.requiresPrefix}: ${reqName})` : ''}</span>
-                    <span style="font-size:11px; color:var(--gold-hi);">${maxed ? ui.maxedLabel : ui.costOriginite(cost)}</span>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          </div>
-        </div>
-      `;
+      return renderRadialMetaTreeModal(this.meta, lang, this.focusedMetaNodeId);
+    }
+
+    if (this.activeModal === 'achievements') {
+      return renderAchievementsModal(this.meta, this.run, this.catalog, lang);
     }
 
     if (this.activeModal === 'ban' && run) {
@@ -1585,7 +1546,7 @@ export class GameApp {
     if (this.activeModal === 'result' && run?.runResult) {
       return `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Run Summary">
-          <div class="modal-box">
+          <div class="modal-box result-modal">
             <div class="modal-header">
               <h2 class="modal-title">${run.runResult.won ? ui.victoryTitle : ui.defeatTitle}</h2>
             </div>
@@ -1594,6 +1555,7 @@ export class GameApp {
               <span class="stat-chip">${ui.wavesClearedStat(run.runResult.wavesCleared, run.maxWaves)}</span>
               <span class="stat-chip gold">${ui.originiteEarnedStat(run.runResult.originiteEarned)}</span>
             </div>
+            ${renderBestUnitShowcase(run, this.catalog, lang)}
             <div class="top-group" style="justify-content:flex-end;">
               <button type="button" data-action="open-meta">${ui.upgradeTreeBtn}</button>
               <button type="button" data-action="open-hub">${ui.stageHubBtn}</button>
@@ -1612,17 +1574,6 @@ export class GameApp {
     if (this.activeModal === 'book') {
       const classes: ClassId[] = ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'];
       const bookOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
-      const luckLv = run?.slotLuckLv ?? 0;
-      const luckMaxed = luckLv >= MAX_SLOT_LUCK_LV;
-      const nextBookOdds =
-        run && !luckMaxed
-          ? computeSummonOdds({ ...run, slotLuckLv: luckLv + 1 }, this.meta, 1)
-          : null;
-      const fmtDelta = (d: number, digits: number) => `${d >= 0 ? '+' : ''}${d.toFixed(digits)}%`;
-      const deltaBookText =
-        bookOdds && nextBookOdds
-          ? `T2 ${fmtDelta(nextBookOdds.uncommon - bookOdds.uncommon, 1)} | T3 ${fmtDelta(nextBookOdds.rare - bookOdds.rare, 1)} | T4 ${fmtDelta(nextBookOdds.legendary - bookOdds.legendary, 2)} | T5 ${fmtDelta(nextBookOdds.prism - bookOdds.prism, 2)}`
-          : '';
       const selectedUnits = this.catalog.allies.filter((u) => u.class === this.selectedBookClass);
 
       return `
@@ -1655,11 +1606,10 @@ export class GameApp {
                     .join('')}
                 </div>
                 <div class="book-odds-box">
-                  <div style="font-family:var(--font-pixel); font-size:9px; color:var(--gold-hi); margin-bottom:4px;">${ui.liveSummonRates}${run ? ` (Lv.${luckLv}/${MAX_SLOT_LUCK_LV})` : ''}</div>
+                  <div style="font-family:var(--font-pixel); font-size:9px; color:var(--gold-hi); margin-bottom:4px;">${ui.liveSummonRates}</div>
                   <div><span style="color:#e2e8f0;">${getGradeLabel('normal', 1, lang)} (T1): ${bookOdds ? bookOdds.common.toFixed(2) : '81.88'}%</span> | <span style="color:#4ade80;">${getGradeLabel('advanced', 2, lang)} (T2): ${bookOdds ? bookOdds.uncommon.toFixed(2) : '15.00'}%</span></div>
                   <div><span style="color:#c084fc;">${getGradeLabel('rare', 3, lang)} (T3): ${bookOdds ? bookOdds.rare.toFixed(2) : '3.00'}%</span> | <span style="color:#fbbf24;">${getGradeLabel('legendary', 4, lang)} (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
                   <div><span style="color:#67e8f9;">${getGradeLabel('prism', 5, lang)} (T5): ${bookOdds ? bookOdds.prism.toFixed(2) : '0.02'}% ${ui.prismJackpotNote}</span></div>
-                  ${nextBookOdds ? `<div style="margin-top:3px; color:#bae6fd; font-size:9px;">${ui.nextLuckNote(luckLv + 1, deltaBookText)}</div>` : ''}
                 </div>
               </div>
               <div class="book-page">
@@ -1701,243 +1651,6 @@ export class GameApp {
           </div>
         </div>
       `;
-    }
-
-    if (this.activeModal === 'unit' && run) {
-      const unit = run.units.find((u) => u.uid === run.selectedUnitUid) ?? run.units[0] ?? null;
-      const def = unit ? this.catalog.alliesById[unit.defId] ?? this.catalog.allies[0] : null;
-      if (unit && def) {
-        const stats = computeUnitStats(unit, run, this.meta, this.catalog);
-        const rar = getRarityDisplay(def.grade, def.tier);
-        const gLabel = getGradeLabel(def.grade, def.tier, lang);
-        const clsName = getClassName(def.class, lang);
-        const facName = def.faction ? getFactionText(def.faction, lang).name : ui.wildcard;
-        const roleName = getRoleLabel(def.role, lang);
-        const impMax = Math.min(def.imprint_slots, getImprintSlotsForTier(def.tier));
-        const promoPct =
-          def.tier >= 5 || unit.promoGoal <= 0
-            ? 100
-            : Math.min(100, Math.round((unit.promoXp / unit.promoGoal) * 100));
-        const manualLv = run.manuals?.[def.class] ?? 0;
-        const manualItem = def.class !== 'jester' ? ITEMS_BY_ID[`manual_${def.class}`] : null;
-        const matchingManualOffer = run.shopOffers.find(
-          (o) => !o.purchased && o.itemId === `manual_${def.class}`
-        );
-        const elixirCount = run.items.filter((id) => id === 'absorb_elixir').length;
-        const donors = run.units
-          .filter((d) => d.uid !== unit.uid && !d.locked)
-          .sort((a, b) => {
-            const ta = this.catalog.alliesById[a.defId]?.tier ?? 1;
-            const tb = this.catalog.alliesById[b.defId]?.tier ?? 1;
-            if (ta !== tb) return ta - tb;
-            return a.absorbLv - b.absorbLv;
-          });
-        const awakeUnlocked = (this.meta.upgrades['dormant_power'] ?? 0) > 0;
-        const extraBonuses: string[] = [];
-        if (stats.waveStartShieldPct > 0) extraBonuses.push(`${ui.statShield} +${Math.round(stats.waveStartShieldPct * 100)}%`);
-        if (stats.lifesteal > 0) extraBonuses.push(`${ui.statLifesteal} +${Math.round(stats.lifesteal * 100)}%`);
-        if (stats.damageReduction > 0) extraBonuses.push(`${ui.statDr} -${Math.round(stats.damageReduction * 100)}%`);
-
-        return `
-          <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${ui.unitPanelTitle}">
-            <div class="modal-box unit-detail-modal">
-              <div class="modal-header unit-detail-head">
-                <div class="ud-title-group">
-                  <img class="pixel-img ud-portrait" style="border-color:${rar.borderCss};" src="./${def.assets.portrait}" alt="${def.name}" width="56" height="56" />
-                  <div>
-                    <h2 class="modal-title" style="color:${rar.cssColor};">${def.name} [T${def.tier} ${gLabel}]</h2>
-                    <div class="ud-subtitle">${clsName} | ${facName} | ${roleName}</div>
-                  </div>
-                </div>
-                <div class="top-group">
-                  <button type="button" data-action="lock-unit" class="${unit.locked ? 'toggle-active' : ''}" ${run.phase !== 'prep' ? 'disabled' : ''}>
-                    ${unit.locked ? ui.lockedBtn : ui.lockBtn}
-                  </button>
-                  <button type="button" data-action="close-modal">${ui.close}</button>
-                </div>
-              </div>
-
-              <div class="unit-detail-grid">
-                <div class="ud-col">
-                  <section class="ud-card">
-                    <h3 class="ud-sec-title">${ui.levelPromoSection}</h3>
-                    <div class="ud-lv-row">
-                      <span class="ud-lv-pill">${ui.absorbLv}${unit.absorbLv}</span>
-                      <span class="ud-lv-bonus">ATK +${(unit.absorbLv - 1) * 16}% | HP +${(unit.absorbLv - 1) * 14}%</span>
-                    </div>
-                    <div class="ud-promo-wrap">
-                      <div class="ud-promo-labels">
-                        <span>${def.tier >= 5 || unit.promoGoal <= 0 ? ui.maxTier : ui.promoLabel}</span>
-                        <span>${def.tier >= 5 || unit.promoGoal <= 0 ? 'MAX' : `${unit.promoXp}/${unit.promoGoal}`}</span>
-                      </div>
-                      <div class="ud-promo-bar">
-                        <div class="ud-promo-fill ${def.tier >= 5 ? 'maxed' : ''}" style="width:${promoPct}%"></div>
-                      </div>
-                    </div>
-                    <div class="ud-sub-heading">${ui.nextPromoSection}</div>
-                    ${
-                      def.tier >= 5 || def.promotes_to.length === 0
-                        ? `<div class="ud-muted">${ui.maxTierReached}</div>`
-                        : `<div class="ud-evo-list">${def.promotes_to
-                            .map((tid) => {
-                              const tDef = this.catalog.alliesById[tid];
-                              if (!tDef) return '';
-                              const tRar = getRarityDisplay(tDef.grade, tDef.tier);
-                              const tGrade = getGradeLabel(tDef.grade, tDef.tier, lang);
-                              const tFac = tDef.faction ? getFactionText(tDef.faction, lang).name : ui.wildcard;
-                              return `
-                                <div class="ud-evo-chip" style="border-color:${tRar.borderCss};">
-                                  <img class="pixel-img" src="./${tDef.assets.portrait}" alt="${tDef.name}" width="28" height="28" />
-                                  <div style="min-width:0;">
-                                    <div style="color:${tRar.cssColor}; font-weight:700; font-size:11px;">${tDef.name}</div>
-                                    <div class="ud-muted" style="font-size:10px;">T${tDef.tier} ${tGrade} · ${tFac} · ATK ${tDef.base_stats.atk}</div>
-                                  </div>
-                                </div>
-                              `;
-                            })
-                            .join('')}</div>`
-                    }
-                  </section>
-
-                  <section class="ud-card">
-                    <h3 class="ud-sec-title">${ui.statsSection}</h3>
-                    <div class="ud-stat-grid">
-                      <div class="ud-stat-tile"><span>${ui.statHp}</span><strong>${Math.round(unit.hp)}/${stats.maxHp}</strong></div>
-                      <div class="ud-stat-tile"><span>${ui.statAtk}</span><strong>${stats.atk}</strong></div>
-                      <div class="ud-stat-tile"><span>${ui.statSpd}</span><strong>${stats.atkSpeed}/s</strong></div>
-                      <div class="ud-stat-tile"><span>${ui.statCrit}</span><strong>${Math.round(stats.crit * 100)}%</strong></div>
-                      <div class="ud-stat-tile"><span>${ui.statRng}</span><strong>${stats.range}</strong></div>
-                      <div class="ud-stat-tile"><span>${ui.statKills}</span><strong>${unit.killCount}</strong></div>
-                    </div>
-                    ${
-                      extraBonuses.length > 0
-                        ? `<div class="ud-bonus-row">${extraBonuses.map((b) => `<span class="stat-chip">${b}</span>`).join('')}</div>`
-                        : ''
-                    }
-                  </section>
-
-                  ${
-                    manualItem
-                      ? `
-                    <section class="ud-card">
-                      <div class="ud-manual-row">
-                        <img class="pixel-img" src="./${manualItem.icon}" alt="${clsName}" width="28" height="28" />
-                        <div style="flex:1; min-width:0;">
-                          <div style="font-weight:700; font-size:12px; color:var(--gold-hi);">${ui.classManualLabel(clsName, manualLv)}</div>
-                          <div class="ud-muted" style="font-size:10px;">ATK +${manualLv * 10}% | SPD +${manualLv * 8}%</div>
-                        </div>
-                        ${
-                          matchingManualOffer
-                            ? `<button type="button" data-action="buy-class-manual" data-id="${matchingManualOffer.offerId}" ${run.phase !== 'prep' || run.essence < matchingManualOffer.costEssence || hasPendingChoice(run) ? 'disabled' : ''}>${ui.buyManualBtn(matchingManualOffer.costEssence)}</button>`
-                            : ''
-                        }
-                      </div>
-                    </section>
-                  `
-                      : ''
-                  }
-                </div>
-
-                <div class="ud-col">
-                  <section class="ud-card">
-                    <h3 class="ud-sec-title">${ui.skillsImprintsSection} (${unit.imprints.length}/${impMax})</h3>
-                    <div class="ud-skill-slots">
-                      ${Array.from({ length: impMax }, (_, slotIdx) => {
-                        const impId = unit.imprints[slotIdx];
-                        if (!impId) {
-                          return `<div class="ud-skill-slot empty">${ui.emptySkillSlot}</div>`;
-                        }
-                        const imp = IMPRINTS_BY_ID[impId];
-                        const impLoc = getImprintText(impId, lang);
-                        const impRar = imp ? getImprintRarityLabel(imp.tier, lang) : '';
-                        return `
-                          <div class="ud-skill-slot filled" style="border-color:${imp?.color ?? 'var(--bevel-hi)'};">
-                            <div class="ud-skill-top">
-                              <strong style="color:${imp?.color ?? 'var(--gold-hi)'};">${impLoc.name}</strong>
-                              ${impRar ? `<span class="ud-rar-tag">${impRar}</span>` : ''}
-                            </div>
-                            <div class="ud-muted" style="font-size:11px;">${impLoc.desc}</div>
-                          </div>
-                        `;
-                      }).join('')}
-                    </div>
-
-                    <div class="ud-sub-heading">${ui.awakeningSection}</div>
-                    <div class="ud-awake-row">
-                      ${AWAKENING_THRESHOLDS.map((th, idx) => {
-                        const cardId = unit.awakenings[idx];
-                        const claimed = unit.awakenedThresholds.includes(th) || Boolean(cardId);
-                        const cardLoc = cardId ? getAwakeningText(cardId, lang) : null;
-                        const statusTxt = cardLoc
-                          ? cardLoc.desc
-                          : !awakeUnlocked
-                            ? ui.awakeNeedDormant
-                            : def.tier < 3
-                              ? ui.awakeNeedTier3
-                              : ui.awakeReachLv(th);
-                        return `
-                          <div class="ud-awake-pill ${claimed ? 'claimed' : ''}">
-                            <div class="ud-awake-top"><span>Lv.${th}</span><strong>${cardLoc ? cardLoc.name : claimed ? 'OK' : '--'}</strong></div>
-                            <div class="ud-muted" style="font-size:10px;">${statusTxt}</div>
-                          </div>
-                        `;
-                      }).join('')}
-                    </div>
-                  </section>
-
-                  <section class="ud-card">
-                    <h3 class="ud-sec-title">${ui.upgradeFeedSection}</h3>
-                    ${
-                      run.phase !== 'prep'
-                        ? `<div class="ud-muted">${ui.prepOnlyUpgrade}</div>`
-                        : `
-                      <div class="top-group" style="margin-bottom:6px;">
-                        ${
-                          elixirCount > 0
-                            ? `<button type="button" data-action="use-elixir-on-unit" ${hasPendingChoice(run) ? 'disabled' : ''}>${ui.useElixirBtn(elixirCount)}</button>`
-                            : ''
-                        }
-                        <button type="button" data-action="hold-absorb" ${donors.length === 0 || hasPendingChoice(run) ? 'disabled' : ''}>${ui.absorbAllBtn}</button>
-                      </div>
-                      <div class="ud-muted" style="font-size:11px; margin-bottom:4px;">${ui.feedUnitHint}</div>
-                      ${
-                        donors.length === 0
-                          ? `<div class="ud-muted">${ui.noFeedUnits}</div>`
-                          : `<div class="ud-donor-list">${donors
-                              .map((d) => {
-                                const dDef = this.catalog.alliesById[d.defId] ?? this.catalog.allies[0];
-                                const dRar = getRarityDisplay(dDef.grade, dDef.tier);
-                                const gained = computeAbsorbGain(
-                                  d.absorbLv,
-                                  dDef.tier,
-                                  dDef.class === def.class
-                                );
-                                const graftId = d.imprints[0];
-                                const graftTag = graftId
-                                  ? `<span class="ud-graft-badge">${ui.graftTag(getImprintText(graftId, lang).name)}</span>`
-                                  : '';
-                                return `
-                                  <button type="button" class="ud-donor-btn" data-action="feed-donor" data-donor="${d.uid}" ${hasPendingChoice(run) ? 'disabled' : ''}>
-                                    <img class="pixel-img" src="./${dDef.assets.portrait}" alt="${dDef.name}" width="26" height="26" />
-                                    <div class="ud-donor-meta">
-                                      <span style="color:${dRar.cssColor}; font-weight:700;">${dDef.name} [T${dDef.tier} Lv.${d.absorbLv}]</span>
-                                      ${graftTag}
-                                    </div>
-                                    <span class="ud-feed-lv">${ui.feedBtn(gained)}</span>
-                                  </button>
-                                `;
-                              })
-                              .join('')}</div>`
-                      }
-                    `
-                    }
-                  </section>
-                </div>
-              </div>
-            </div>
-          </div>
-        `;
-      }
     }
 
     if (this.activeModal === 'synergy') {
@@ -2003,7 +1716,92 @@ export class GameApp {
               if (!this.run.selectedUnitUid || !this.run.units.some((u) => u.uid === this.run!.selectedUnitUid)) {
                 this.run.selectedUnitUid = this.run.units[0].uid;
               }
-              this.openModal('unit');
+              this.leftUnitPanelOpen = !this.leftUnitPanelOpen;
+              this.unitStatsPopOpen = false;
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'close-unit-panel':
+            this.leftUnitPanelOpen = false;
+            this.unitStatsPopOpen = false;
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'toggle-unit-stats-pop':
+            this.unitStatsPopOpen = !this.unitStatsPopOpen;
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'select-awake-tab':
+            this.unitAwakeTab = Number(btn.dataset.tab ?? 0);
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'toggle-rarity-pop':
+            this.showRarityPop = !this.showRarityPop;
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'toggle-foes-pop':
+            this.showWaveFoes = !this.showWaveFoes;
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'toggle-dps':
+            this.dpsDrawerOpen = !this.dpsDrawerOpen;
+            this.sound.playUiClick();
+            this.render();
+            break;
+          case 'set-dps-tab':
+            if (btn.dataset.tab) {
+              this.dpsTab = btn.dataset.tab as DpsMetricTab;
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'open-core-draft':
+            if (this.run?.pendingCoreDraft) {
+              this.run.coreDraftMinimized = false;
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'minimize-core':
+            if (this.run?.pendingCoreDraft) {
+              this.run.coreDraftMinimized = true;
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'reroll-core':
+            if (this.run) {
+              if (rerollCoreDraft(this.run)) {
+                this.sound.playUiClick();
+              } else {
+                this.showToast(localizeReason('NOT ENOUGH ESSENCE', this.lang));
+              }
+              this.render();
+            }
+            break;
+          case 'open-title':
+            this.openModal('title');
+            break;
+          case 'open-achievements':
+            this.openModal('achievements');
+            break;
+          case 'select-mode':
+            if (btn.dataset.mode === 'campaign' || btn.dataset.mode === 'endless') {
+              this.selectedMode = btn.dataset.mode;
+              this.sound.playUiClick();
+              this.render();
+            }
+            break;
+          case 'select-meta-node':
+            if (btn.dataset.id) {
+              this.focusedMetaNodeId = btn.dataset.id;
+              this.sound.playUiClick();
+              this.render();
             }
             break;
           case 'feed-donor':
@@ -2101,26 +1899,13 @@ export class GameApp {
               this.render();
             }
             break;
-          case 'upgrade-luck':
-            if (this.run) {
-              const res = upgradeSlotLuck(this.run);
-              const ui = getUiStrings(this.lang);
-              if (res.ok) {
-                this.sound.playPromote();
-                this.showToast(ui.toastLuckUp(this.run.slotLuckLv));
-              } else {
-                this.sound.playUiClick();
-                this.showToast(localizeReason(res.message, this.lang));
-              }
-              this.render();
-            }
-            break;
           case 'open-synergy':
             this.openModal('synergy');
             break;
           case 'close-modal':
             this.sound.playUiClick();
-            this.activeModal = 'none';
+            this.activeModal = this.returnModal;
+            this.returnModal = 'none';
             this.render();
             break;
           case 'select-stage':
@@ -2204,8 +1989,21 @@ export class GameApp {
             }
             break;
           case 'resolve-imprint':
-            if (this.run && (btn.dataset.mode === 'graft' || btn.dataset.mode === 'convert')) {
-              resolveImprintDecision(this.run, btn.dataset.mode, this.meta, this.catalog);
+            if (
+              this.run &&
+              (btn.dataset.mode === 'graft' ||
+                btn.dataset.mode === 'replace' ||
+                btn.dataset.mode === 'convert' ||
+                btn.dataset.mode === 'cancel')
+            ) {
+              const slotIdx = Number(btn.dataset.slot ?? 0);
+              resolveImprintDecision(
+                this.run,
+                btn.dataset.mode,
+                this.meta,
+                this.catalog,
+                slotIdx
+              );
               this.sound.playUiClick();
               this.render();
               this.scene?.syncFromBridge();

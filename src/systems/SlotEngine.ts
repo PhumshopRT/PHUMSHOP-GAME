@@ -273,8 +273,29 @@ export function createUnitInstance(
     animTimer: 0,
     attackSeq: 0,
     skillSeq: 0,
-    killCount: 0
+    killCount: 0,
+    damageDealt: 0,
+    damageTaken: 0,
+    healingDone: 0
   };
+}
+
+export function rerollCoreDraft(
+  run: RunState,
+  rng: () => number = Math.random
+): boolean {
+  if (!run.pendingCoreDraft) return false;
+  if (run.essence < 1) return false;
+  run.essence -= 1;
+  const prevIds = new Set(run.pendingCoreDraft.map((c) => c.id));
+  const freshPool = CORES.filter((c) => !run.cores.includes(c.id) && !prevIds.has(c.id));
+  if (freshPool.length >= 3) {
+    run.pendingCoreDraft = [...freshPool].sort(() => rng() - 0.5).slice(0, 3);
+  } else {
+    run.pendingCoreDraft = pickCoreChoices(run, rng);
+  }
+  run.coreDraftMinimized = false;
+  return true;
 }
 
 export function pickCoreChoices(run: RunState, rng: () => number = Math.random): CoreDef[] {
@@ -403,6 +424,7 @@ export function executeSpin(
   if (run.spinsTowardCore >= run.coreInterval) {
     run.spinsTowardCore = 0;
     run.pendingCoreDraft = pickCoreChoices(run, rng);
+    run.coreDraftMinimized = false;
     triggeredCoreDraft = true;
   }
 

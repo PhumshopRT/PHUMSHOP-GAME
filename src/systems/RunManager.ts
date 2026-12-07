@@ -138,9 +138,12 @@ export function createNewRun(
     shopOffers: buildShopOffers(rng),
     shopRerollCost: 1,
     pendingCoreDraft: null,
+    coreDraftMinimized: false,
     pendingImprint: null,
     pendingPromotion: null,
     pendingAwakening: null,
+    lastWaveStats: [],
+    runElapsedSec: 0,
     endlessMode: false,
     autoWave: false,
     runResult: null
@@ -345,6 +348,7 @@ export function selectCoreChoice(run: RunState, coreId: string, meta: MetaSaveV1
   if (!CORES_BY_ID[coreId]) return;
   applyCoreImmediateEffects(run, coreId);
   run.pendingCoreDraft = null;
+  run.coreDraftMinimized = false;
   refreshArmyStats(run, meta, catalog, true);
 }
 

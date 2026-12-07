@@ -217,6 +217,22 @@ export interface UnitInstance {
   attackSeq: number;
   skillSeq: number;
   killCount: number;
+  damageDealt: number;
+  damageTaken: number;
+  healingDone: number;
+}
+
+export interface WaveUnitStatEntry {
+  uid: string;
+  defId: string;
+  name: string;
+  portrait: string;
+  grade: GradeId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  damageDealt: number;
+  damageTaken: number;
+  healingDone: number;
+  kills: number;
 }
 
 export interface EnemyInstance {
@@ -288,6 +304,18 @@ export interface PendingImprintChoice {
   imprintId: string;
   canGraft: boolean;
   convertBonusLv: number;
+  donorSnapshot?: {
+    donor: UnitInstance;
+    prevRecipient: {
+      defId: string;
+      absorbLv: number;
+      promoXp: number;
+      promoGoal: number;
+      imprints: string[];
+      awakenings: string[];
+      awakenedThresholds: number[];
+    };
+  };
 }
 
 export interface PendingPromotionChoice {
@@ -373,9 +401,12 @@ export interface RunState {
   shopOffers: ActiveShopOffer[];
   shopRerollCost: number;
   pendingCoreDraft: CoreDef[] | null;
+  coreDraftMinimized?: boolean;
   pendingImprint: PendingImprintChoice | null;
   pendingPromotion: PendingPromotionChoice | null;
   pendingAwakening: PendingAwakeningChoice | null;
+  lastWaveStats: WaveUnitStatEntry[];
+  runElapsedSec: number;
   endlessMode: boolean;
   autoWave: boolean;
   runResult: {

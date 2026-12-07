@@ -37,7 +37,8 @@ export interface BattleBridge {
   sound: SoundEngine;
   getRun: () => RunState | null;
   getMeta: () => MetaSaveV1;
-  onSelectUnit: (uid: string, openDetails?: boolean) => void;
+  onSelectUnit: (uid: string | null, openDetails?: boolean) => void;
+  onHoverUnit?: (uid: string | null, pctX?: number, pctY?: number) => void;
   onMoveUnit: (uid: string, x: number, y: number) => void;
   onAbsorbUnit: (recipientUid: string, donorUid: string) => void;
   onWaveEnded: (won: boolean, failReason: string | null) => void;
@@ -105,6 +106,7 @@ export class BattleScene extends Phaser.Scene {
   private dragOffsetY = 0;
   private hoverAbsorbTargetUid: string | null = null;
   private tappedCombatUid: string | null = null;
+  private lastHoverUnitUid: string | null = null;
   private boundWindowBlur: (() => void) | null = null;
 
   constructor() {
@@ -928,7 +930,14 @@ export class BattleScene extends Phaser.Scene {
         }
       }
 
-      if (!hitUid) return;
+      if (!hitUid) {
+        this.lastHoverUnitUid = null;
+        this.bridge.onHoverUnit?.(null);
+        run.selectedUnitUid = null;
+        this.drawPrepOverlay(run);
+        this.bridge.onSelectUnit(null, false);
+        return;
+      }
 
       if (run.phase === 'prep' && run.absorbMode && run.selectedUnitUid && run.selectedUnitUid !== hitUid) {
         const donor = run.units.find((u) => u.uid === hitUid);
@@ -938,6 +947,8 @@ export class BattleScene extends Phaser.Scene {
         }
       }
 
+      this.lastHoverUnitUid = null;
+      this.bridge.onHoverUnit?.(null);
       // Select visually inside canvas WITHOUT calling onSelectUnit (which re-renders & detaches canvas!)
       run.selectedUnitUid = hitUid;
       this.bridge.sound.playUiClick();
@@ -961,7 +972,42 @@ export class BattleScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      if (!this.draggingUid || !this.bridge) return;
+      if (!this.bridge) return;
+      if (!this.draggingUid) {
+        const run = this.bridge.getRun();
+        let hoverUnit: { uid: string; x: number; y: number } | null = null;
+        if (
+          run &&
+          !run.pendingCoreDraft &&
+          !run.pendingImprint &&
+          !run.pendingPromotion &&
+          !run.pendingAwakening
+        ) {
+          let bestDist = 28;
+          for (const unit of run.units) {
+            if (unit.hp <= 0) continue;
+            const d = Math.hypot(pointer.x - unit.x, pointer.y - (unit.y - 12));
+            if (d < bestDist) {
+              bestDist = d;
+              hoverUnit = unit;
+            }
+          }
+        }
+        const nextUid = hoverUnit?.uid ?? null;
+        if (nextUid !== this.lastHoverUnitUid) {
+          this.lastHoverUnitUid = nextUid;
+          if (hoverUnit) {
+            this.bridge.onHoverUnit?.(
+              hoverUnit.uid,
+              (hoverUnit.x / ARENA_W) * 100,
+              (hoverUnit.y / ARENA_H) * 100
+            );
+          } else {
+            this.bridge.onHoverUnit?.(null);
+          }
+        }
+        return;
+      }
       if (!pointer.isDown) {
         finishDrag(false);
         return;
@@ -1035,6 +1081,12 @@ export class BattleScene extends Phaser.Scene {
     this.input.on('pointerup', () => finishDrag(false));
     this.input.on('pointerupoutside', () => finishDrag(false));
     this.input.on('pointercancel', () => finishDrag(true));
+    this.input.on('pointerout', () => {
+      if (this.lastHoverUnitUid !== null) {
+        this.lastHoverUnitUid = null;
+        this.bridge?.onHoverUnit?.(null);
+      }
+    });
 
     this.boundWindowBlur = () => finishDrag(true);
     window.addEventListener('blur', this.boundWindowBlur);
