@@ -173,7 +173,8 @@ export function renderAwakeningScrolls(run: RunState, lang: Language): string {
   const awake = run.pendingAwakening;
   if (!awake) return '';
   const ui = getUiStrings(lang);
-  const roman = awake.threshold >= 100 ? 'III' : awake.threshold >= 60 ? 'II' : 'I';
+  const crestIdx = awake.threshold >= 100 ? 3 : awake.threshold >= 60 ? 2 : 1;
+  const roman = crestIdx === 3 ? 'III' : crestIdx === 2 ? 'II' : 'I';
 
   return `
     <div class="modal-backdrop parchment-backdrop" role="dialog" aria-modal="true" aria-label="${ui.awakeningTitle(awake.threshold)}">
@@ -190,7 +191,7 @@ export function renderAwakeningScrolls(run: RunState, lang: Language): string {
                 <button type="button" class="scroll-card awake" data-action="pick-awakening" data-id="${card.id}">
                   <div class="sc-ribbon">${roman} · Lv.${awake.threshold}</div>
                   <div class="sc-icon-frame awake">
-                    <span class="sc-rune">✦</span>
+                    <img class="pixel-img" src="./assets/ui/icons/awake_crest_${crestIdx}.png" alt="Awakening ${roman}" width="44" height="44" />
                   </div>
                   <div class="sc-name">${aText.name}</div>
                   <div class="sc-desc">${aText.desc}</div>

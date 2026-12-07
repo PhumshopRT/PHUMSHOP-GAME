@@ -132,7 +132,8 @@ export function renderTitleScreenModal(
             <span>${ui.playBtn}</span>
           </button>
           <button type="button" class="title-btn secondary" data-action="open-settings">
-            <span>⚙ ${ui.optionBtn}</span>
+            <img class="pixel-img" src="./assets/ui/icons/btn_settings.png" alt="" width="18" height="18" />
+            <span>${ui.optionBtn}</span>
           </button>
         </div>
 
@@ -199,7 +200,9 @@ export function renderRadialMetaTreeModal(
             <svg class="radial-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               ${linesSvg}
             </svg>
-            <div class="radial-hub" title="Origin Core">✦</div>
+            <div class="radial-hub" title="Origin Core">
+              <img class="pixel-img" src="./assets/ui/icons/awake_crest_3.png" alt="Origin Core" width="24" height="24" />
+            </div>
             ${META_TREE.map((node) => {
               const pos = META_TREE_LAYOUT[node.id] ?? { x: 50, y: 50, branch: 'supply', icon: 'assets/ui/icons/btn_tree.png' };
               const rank = meta.upgrades[node.id] ?? 0;
@@ -296,7 +299,7 @@ export function renderAchievementsModal(
                 <div class="ach-title">${lang === 'th' ? a.titleTh : a.titleEn}</div>
                 <div class="ach-desc">${lang === 'th' ? a.descTh : a.descEn}</div>
               </div>
-              <span class="ach-status">${a.unlocked ? '✓' : '🔒'}</span>
+              <span class="ach-status">${a.unlocked ? '✓' : '<img class="pixel-img" src="./assets/ui/icons/lock_closed.png" alt="Locked" width="16" height="16" />'}</span>
             </div>
           `
             )

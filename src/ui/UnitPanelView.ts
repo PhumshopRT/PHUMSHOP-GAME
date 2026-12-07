@@ -124,7 +124,9 @@ export function renderLeftUnitPanel(opts: UnitPanelRenderOpts): string {
         </div>
         <div class="usp-head-btns">
           <button type="button" class="usp-icon-btn ${showStatsPopover ? 'active' : ''}" data-action="toggle-unit-stats-pop" title="${ui.statsPopoverTitle}" aria-label="${ui.statsPopoverTitle}">i</button>
-          <button type="button" class="usp-icon-btn ${unit.locked ? 'locked' : ''}" data-action="lock-unit" title="${unit.locked ? ui.lockedBtn : ui.lockBtn}" aria-label="${unit.locked ? ui.lockedBtn : ui.lockBtn}">${unit.locked ? '🔒' : '🔓'}</button>
+          <button type="button" class="usp-icon-btn ${unit.locked ? 'locked' : ''}" data-action="lock-unit" title="${unit.locked ? ui.lockedBtn : ui.lockBtn}" aria-label="${unit.locked ? ui.lockedBtn : ui.lockBtn}">
+            <img class="pixel-img" src="./assets/ui/icons/${unit.locked ? 'lock_closed' : 'lock_open'}.png" alt="" width="14" height="14" />
+          </button>
           ${
             pendingImp
               ? ''
@@ -185,7 +187,7 @@ export function renderLeftUnitPanel(opts: UnitPanelRenderOpts): string {
               if (!unlocked) {
                 return `
                   <div class="usp-slot locked" title="${ui.imprintSlotLocked(reqTier)}">
-                    <span class="usp-slot-lock">🔒</span>
+                    <img class="pixel-img usp-slot-lock" src="./assets/ui/icons/lock_closed.png" alt="Locked" width="14" height="14" />
                     <span class="usp-slot-text muted">${ui.imprintSlotLocked(reqTier)}</span>
                   </div>
                 `;
@@ -237,7 +239,8 @@ export function renderLeftUnitPanel(opts: UnitPanelRenderOpts): string {
                   data-tab="${idx}"
                   title="${ui.awakeningTabTitle(rom)} (Lv.${AWAKENING_THRESHOLDS[idx]})"
                 >
-                  ${rom}
+                  <img class="pixel-img" src="./assets/ui/icons/awake_crest_${idx + 1}.png" alt="" width="14" height="14" />
+                  <span>${rom}</span>
                 </button>
               `;
             })
