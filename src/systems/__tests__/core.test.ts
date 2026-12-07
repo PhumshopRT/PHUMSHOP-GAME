@@ -673,6 +673,12 @@ describe('Slotbound Pixel Core Simulation', () => {
       const ui = getUiStrings(lang);
       expect(ui.hubTitle.length).toBeGreaterThan(3);
       expect(ui.hubTitle).not.toContain('\u2014');
+      expect(ui.unitPanelTitle.length).toBeGreaterThan(3);
+      expect(ui.unitPanelTitle).not.toContain('\u2014');
+      expect(ui.detailsBtn.length).toBeGreaterThan(1);
+      expect(ui.skillsImprintsSection.length).toBeGreaterThan(3);
+      expect(ui.awakeningSection.length).toBeGreaterThan(3);
+      expect(ui.upgradeFeedSection.length).toBeGreaterThan(3);
 
       for (const cls of ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'] as const) {
         expect(getClassName(cls, lang).length).toBeGreaterThan(0);

@@ -22,7 +22,7 @@ import {
 import { IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
 import { META_TREE } from '../data/metaTree';
-import { getImprintSlotsForTier, hasPendingChoice } from '../data/progression';
+import { AWAKENING_THRESHOLDS, computeAbsorbGain, getImprintSlotsForTier, hasPendingChoice } from '../data/progression';
 import { getRarityDisplay, RARITY_BY_TIER, RARITY_TIER_ORDER } from '../data/rarities';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
@@ -81,6 +81,7 @@ type ActiveModal =
   | 'ban'
   | 'book'
   | 'synergy'
+  | 'unit'
   | 'result';
 
 type StageView = 'battle' | 'shop';
@@ -165,9 +166,12 @@ export class GameApp {
       sound: this.sound,
       getRun: () => this.run,
       getMeta: () => this.meta,
-      onSelectUnit: (uid) => {
+      onSelectUnit: (uid, openDetails = false) => {
         if (!this.run) return;
         this.run.selectedUnitUid = uid;
+        if (openDetails && !hasPendingChoice(this.run)) {
+          this.activeModal = 'unit';
+        }
         this.sound.playUiClick();
         this.render();
       },
@@ -1277,6 +1281,9 @@ export class GameApp {
                     </div>
                   </div>
                   <div class="inspector-actions">
+                    <button type="button" data-action="open-unit-detail">
+                      ${ui.detailsBtn}
+                    </button>
                     <button type="button" data-action="lock-unit" class="${selectedUnit.locked ? 'toggle-active' : ''}" ${run?.phase !== 'prep' ? 'disabled' : ''}>
                       ${selectedUnit.locked ? ui.lockedBtn : ui.lockBtn}
                     </button>
@@ -1696,6 +1703,243 @@ export class GameApp {
       `;
     }
 
+    if (this.activeModal === 'unit' && run) {
+      const unit = run.units.find((u) => u.uid === run.selectedUnitUid) ?? run.units[0] ?? null;
+      const def = unit ? this.catalog.alliesById[unit.defId] ?? this.catalog.allies[0] : null;
+      if (unit && def) {
+        const stats = computeUnitStats(unit, run, this.meta, this.catalog);
+        const rar = getRarityDisplay(def.grade, def.tier);
+        const gLabel = getGradeLabel(def.grade, def.tier, lang);
+        const clsName = getClassName(def.class, lang);
+        const facName = def.faction ? getFactionText(def.faction, lang).name : ui.wildcard;
+        const roleName = getRoleLabel(def.role, lang);
+        const impMax = Math.min(def.imprint_slots, getImprintSlotsForTier(def.tier));
+        const promoPct =
+          def.tier >= 5 || unit.promoGoal <= 0
+            ? 100
+            : Math.min(100, Math.round((unit.promoXp / unit.promoGoal) * 100));
+        const manualLv = run.manuals?.[def.class] ?? 0;
+        const manualItem = def.class !== 'jester' ? ITEMS_BY_ID[`manual_${def.class}`] : null;
+        const matchingManualOffer = run.shopOffers.find(
+          (o) => !o.purchased && o.itemId === `manual_${def.class}`
+        );
+        const elixirCount = run.items.filter((id) => id === 'absorb_elixir').length;
+        const donors = run.units
+          .filter((d) => d.uid !== unit.uid && !d.locked)
+          .sort((a, b) => {
+            const ta = this.catalog.alliesById[a.defId]?.tier ?? 1;
+            const tb = this.catalog.alliesById[b.defId]?.tier ?? 1;
+            if (ta !== tb) return ta - tb;
+            return a.absorbLv - b.absorbLv;
+          });
+        const awakeUnlocked = (this.meta.upgrades['dormant_power'] ?? 0) > 0;
+        const extraBonuses: string[] = [];
+        if (stats.waveStartShieldPct > 0) extraBonuses.push(`${ui.statShield} +${Math.round(stats.waveStartShieldPct * 100)}%`);
+        if (stats.lifesteal > 0) extraBonuses.push(`${ui.statLifesteal} +${Math.round(stats.lifesteal * 100)}%`);
+        if (stats.damageReduction > 0) extraBonuses.push(`${ui.statDr} -${Math.round(stats.damageReduction * 100)}%`);
+
+        return `
+          <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="${ui.unitPanelTitle}">
+            <div class="modal-box unit-detail-modal">
+              <div class="modal-header unit-detail-head">
+                <div class="ud-title-group">
+                  <img class="pixel-img ud-portrait" style="border-color:${rar.borderCss};" src="./${def.assets.portrait}" alt="${def.name}" width="56" height="56" />
+                  <div>
+                    <h2 class="modal-title" style="color:${rar.cssColor};">${def.name} [T${def.tier} ${gLabel}]</h2>
+                    <div class="ud-subtitle">${clsName} | ${facName} | ${roleName}</div>
+                  </div>
+                </div>
+                <div class="top-group">
+                  <button type="button" data-action="lock-unit" class="${unit.locked ? 'toggle-active' : ''}" ${run.phase !== 'prep' ? 'disabled' : ''}>
+                    ${unit.locked ? ui.lockedBtn : ui.lockBtn}
+                  </button>
+                  <button type="button" data-action="close-modal">${ui.close}</button>
+                </div>
+              </div>
+
+              <div class="unit-detail-grid">
+                <div class="ud-col">
+                  <section class="ud-card">
+                    <h3 class="ud-sec-title">${ui.levelPromoSection}</h3>
+                    <div class="ud-lv-row">
+                      <span class="ud-lv-pill">${ui.absorbLv}${unit.absorbLv}</span>
+                      <span class="ud-lv-bonus">ATK +${(unit.absorbLv - 1) * 16}% | HP +${(unit.absorbLv - 1) * 14}%</span>
+                    </div>
+                    <div class="ud-promo-wrap">
+                      <div class="ud-promo-labels">
+                        <span>${def.tier >= 5 || unit.promoGoal <= 0 ? ui.maxTier : ui.promoLabel}</span>
+                        <span>${def.tier >= 5 || unit.promoGoal <= 0 ? 'MAX' : `${unit.promoXp}/${unit.promoGoal}`}</span>
+                      </div>
+                      <div class="ud-promo-bar">
+                        <div class="ud-promo-fill ${def.tier >= 5 ? 'maxed' : ''}" style="width:${promoPct}%"></div>
+                      </div>
+                    </div>
+                    <div class="ud-sub-heading">${ui.nextPromoSection}</div>
+                    ${
+                      def.tier >= 5 || def.promotes_to.length === 0
+                        ? `<div class="ud-muted">${ui.maxTierReached}</div>`
+                        : `<div class="ud-evo-list">${def.promotes_to
+                            .map((tid) => {
+                              const tDef = this.catalog.alliesById[tid];
+                              if (!tDef) return '';
+                              const tRar = getRarityDisplay(tDef.grade, tDef.tier);
+                              const tGrade = getGradeLabel(tDef.grade, tDef.tier, lang);
+                              const tFac = tDef.faction ? getFactionText(tDef.faction, lang).name : ui.wildcard;
+                              return `
+                                <div class="ud-evo-chip" style="border-color:${tRar.borderCss};">
+                                  <img class="pixel-img" src="./${tDef.assets.portrait}" alt="${tDef.name}" width="28" height="28" />
+                                  <div style="min-width:0;">
+                                    <div style="color:${tRar.cssColor}; font-weight:700; font-size:11px;">${tDef.name}</div>
+                                    <div class="ud-muted" style="font-size:10px;">T${tDef.tier} ${tGrade} · ${tFac} · ATK ${tDef.base_stats.atk}</div>
+                                  </div>
+                                </div>
+                              `;
+                            })
+                            .join('')}</div>`
+                    }
+                  </section>
+
+                  <section class="ud-card">
+                    <h3 class="ud-sec-title">${ui.statsSection}</h3>
+                    <div class="ud-stat-grid">
+                      <div class="ud-stat-tile"><span>${ui.statHp}</span><strong>${Math.round(unit.hp)}/${stats.maxHp}</strong></div>
+                      <div class="ud-stat-tile"><span>${ui.statAtk}</span><strong>${stats.atk}</strong></div>
+                      <div class="ud-stat-tile"><span>${ui.statSpd}</span><strong>${stats.atkSpeed}/s</strong></div>
+                      <div class="ud-stat-tile"><span>${ui.statCrit}</span><strong>${Math.round(stats.crit * 100)}%</strong></div>
+                      <div class="ud-stat-tile"><span>${ui.statRng}</span><strong>${stats.range}</strong></div>
+                      <div class="ud-stat-tile"><span>${ui.statKills}</span><strong>${unit.killCount}</strong></div>
+                    </div>
+                    ${
+                      extraBonuses.length > 0
+                        ? `<div class="ud-bonus-row">${extraBonuses.map((b) => `<span class="stat-chip">${b}</span>`).join('')}</div>`
+                        : ''
+                    }
+                  </section>
+
+                  ${
+                    manualItem
+                      ? `
+                    <section class="ud-card">
+                      <div class="ud-manual-row">
+                        <img class="pixel-img" src="./${manualItem.icon}" alt="${clsName}" width="28" height="28" />
+                        <div style="flex:1; min-width:0;">
+                          <div style="font-weight:700; font-size:12px; color:var(--gold-hi);">${ui.classManualLabel(clsName, manualLv)}</div>
+                          <div class="ud-muted" style="font-size:10px;">ATK +${manualLv * 10}% | SPD +${manualLv * 8}%</div>
+                        </div>
+                        ${
+                          matchingManualOffer
+                            ? `<button type="button" data-action="buy-class-manual" data-id="${matchingManualOffer.offerId}" ${run.phase !== 'prep' || run.essence < matchingManualOffer.costEssence || hasPendingChoice(run) ? 'disabled' : ''}>${ui.buyManualBtn(matchingManualOffer.costEssence)}</button>`
+                            : ''
+                        }
+                      </div>
+                    </section>
+                  `
+                      : ''
+                  }
+                </div>
+
+                <div class="ud-col">
+                  <section class="ud-card">
+                    <h3 class="ud-sec-title">${ui.skillsImprintsSection} (${unit.imprints.length}/${impMax})</h3>
+                    <div class="ud-skill-slots">
+                      ${Array.from({ length: impMax }, (_, slotIdx) => {
+                        const impId = unit.imprints[slotIdx];
+                        if (!impId) {
+                          return `<div class="ud-skill-slot empty">${ui.emptySkillSlot}</div>`;
+                        }
+                        const imp = IMPRINTS_BY_ID[impId];
+                        const impLoc = getImprintText(impId, lang);
+                        const impRar = imp ? getImprintRarityLabel(imp.tier, lang) : '';
+                        return `
+                          <div class="ud-skill-slot filled" style="border-color:${imp?.color ?? 'var(--bevel-hi)'};">
+                            <div class="ud-skill-top">
+                              <strong style="color:${imp?.color ?? 'var(--gold-hi)'};">${impLoc.name}</strong>
+                              ${impRar ? `<span class="ud-rar-tag">${impRar}</span>` : ''}
+                            </div>
+                            <div class="ud-muted" style="font-size:11px;">${impLoc.desc}</div>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+
+                    <div class="ud-sub-heading">${ui.awakeningSection}</div>
+                    <div class="ud-awake-row">
+                      ${AWAKENING_THRESHOLDS.map((th, idx) => {
+                        const cardId = unit.awakenings[idx];
+                        const claimed = unit.awakenedThresholds.includes(th) || Boolean(cardId);
+                        const cardLoc = cardId ? getAwakeningText(cardId, lang) : null;
+                        const statusTxt = cardLoc
+                          ? cardLoc.desc
+                          : !awakeUnlocked
+                            ? ui.awakeNeedDormant
+                            : def.tier < 3
+                              ? ui.awakeNeedTier3
+                              : ui.awakeReachLv(th);
+                        return `
+                          <div class="ud-awake-pill ${claimed ? 'claimed' : ''}">
+                            <div class="ud-awake-top"><span>Lv.${th}</span><strong>${cardLoc ? cardLoc.name : claimed ? 'OK' : '--'}</strong></div>
+                            <div class="ud-muted" style="font-size:10px;">${statusTxt}</div>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </section>
+
+                  <section class="ud-card">
+                    <h3 class="ud-sec-title">${ui.upgradeFeedSection}</h3>
+                    ${
+                      run.phase !== 'prep'
+                        ? `<div class="ud-muted">${ui.prepOnlyUpgrade}</div>`
+                        : `
+                      <div class="top-group" style="margin-bottom:6px;">
+                        ${
+                          elixirCount > 0
+                            ? `<button type="button" data-action="use-elixir-on-unit" ${hasPendingChoice(run) ? 'disabled' : ''}>${ui.useElixirBtn(elixirCount)}</button>`
+                            : ''
+                        }
+                        <button type="button" data-action="hold-absorb" ${donors.length === 0 || hasPendingChoice(run) ? 'disabled' : ''}>${ui.absorbAllBtn}</button>
+                      </div>
+                      <div class="ud-muted" style="font-size:11px; margin-bottom:4px;">${ui.feedUnitHint}</div>
+                      ${
+                        donors.length === 0
+                          ? `<div class="ud-muted">${ui.noFeedUnits}</div>`
+                          : `<div class="ud-donor-list">${donors
+                              .map((d) => {
+                                const dDef = this.catalog.alliesById[d.defId] ?? this.catalog.allies[0];
+                                const dRar = getRarityDisplay(dDef.grade, dDef.tier);
+                                const gained = computeAbsorbGain(
+                                  d.absorbLv,
+                                  dDef.tier,
+                                  dDef.class === def.class
+                                );
+                                const graftId = d.imprints[0];
+                                const graftTag = graftId
+                                  ? `<span class="ud-graft-badge">${ui.graftTag(getImprintText(graftId, lang).name)}</span>`
+                                  : '';
+                                return `
+                                  <button type="button" class="ud-donor-btn" data-action="feed-donor" data-donor="${d.uid}" ${hasPendingChoice(run) ? 'disabled' : ''}>
+                                    <img class="pixel-img" src="./${dDef.assets.portrait}" alt="${dDef.name}" width="26" height="26" />
+                                    <div class="ud-donor-meta">
+                                      <span style="color:${dRar.cssColor}; font-weight:700;">${dDef.name} [T${dDef.tier} Lv.${d.absorbLv}]</span>
+                                      ${graftTag}
+                                    </div>
+                                    <span class="ud-feed-lv">${ui.feedBtn(gained)}</span>
+                                  </button>
+                                `;
+                              })
+                              .join('')}</div>`
+                      }
+                    `
+                    }
+                  </section>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
     if (this.activeModal === 'synergy') {
       const synMap = new Map(computeFactionSynergies(run?.units ?? [], this.catalog).map((s) => [s.faction, s]));
       return `
@@ -1753,6 +1997,58 @@ export class GameApp {
             break;
           case 'hold-absorb':
             this.handleHoldToAbsorb();
+            break;
+          case 'open-unit-detail':
+            if (this.run && this.run.units.length > 0 && !hasPendingChoice(this.run)) {
+              if (!this.run.selectedUnitUid || !this.run.units.some((u) => u.uid === this.run!.selectedUnitUid)) {
+                this.run.selectedUnitUid = this.run.units[0].uid;
+              }
+              this.openModal('unit');
+            }
+            break;
+          case 'feed-donor':
+            if (this.run && btn.dataset.donor && this.run.selectedUnitUid) {
+              this.performAbsorb(this.run.selectedUnitUid, btn.dataset.donor);
+            }
+            break;
+          case 'use-elixir-on-unit':
+            if (this.run) {
+              const elixirIdx = this.run.items.indexOf('absorb_elixir');
+              if (elixirIdx !== -1) {
+                const r = useInventoryItem(this.run, elixirIdx, this.meta, this.catalog);
+                const ui = getUiStrings(this.lang);
+                if (r.ok) {
+                  this.sound.playAbsorb();
+                  const sel = this.run.units.find((u) => u.uid === this.run!.selectedUnitUid);
+                  if (sel) this.scene?.playAbsorbFx(sel.x, sel.y);
+                  this.showToast(ui.toastItemUsed(getItemText('absorb_elixir', this.lang).name));
+                } else {
+                  this.sound.playUiClick();
+                  this.showToast(localizeReason(r.message, this.lang));
+                }
+                this.render();
+                this.scene?.syncFromBridge();
+              }
+            }
+            break;
+          case 'buy-class-manual':
+            if (this.run && btn.dataset.id) {
+              const offer = this.run.shopOffers.find((o) => o.offerId === btn.dataset.id);
+              const r = buyShopOffer(this.run, btn.dataset.id, this.meta, this.catalog);
+              const ui = getUiStrings(this.lang);
+              const itemDef = offer ? ITEMS_BY_ID[offer.itemId] : null;
+              if (r.ok && itemDef && itemDef.manualClass) {
+                this.sound.playCoin();
+                const locName = getItemText(itemDef.id, this.lang).name;
+                const lv = this.run.manuals?.[itemDef.manualClass] ?? 1;
+                this.showToast(ui.toastShopUpgraded(locName, lv));
+              } else {
+                this.sound.playUiClick();
+                this.showToast(localizeReason(r.message, this.lang));
+              }
+              this.render();
+              this.scene?.syncFromBridge();
+            }
             break;
           case 'toggle-speed':
             this.toggleSpeed();

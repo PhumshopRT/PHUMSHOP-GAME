@@ -12,6 +12,7 @@ import {
   WALK_MIN_Y
 } from '../data/arenaBounds';
 import { getUiStrings } from '../data/i18n';
+import { computeAbsorbGain } from '../data/progression';
 import { getRarityDisplay } from '../data/rarities';
 import { STAGES_BY_ID } from '../data/stages';
 import { stepCombatSim, WaveRuntime } from '../systems/CombatSim';
@@ -36,7 +37,7 @@ export interface BattleBridge {
   sound: SoundEngine;
   getRun: () => RunState | null;
   getMeta: () => MetaSaveV1;
-  onSelectUnit: (uid: string) => void;
+  onSelectUnit: (uid: string, openDetails?: boolean) => void;
   onMoveUnit: (uid: string, x: number, y: number) => void;
   onAbsorbUnit: (recipientUid: string, donorUid: string) => void;
   onWaveEnded: (won: boolean, failReason: string | null) => void;
@@ -95,11 +96,16 @@ export class BattleScene extends Phaser.Scene {
   private combatTickNotifyAccum = 0;
 
   private draggingUid: string | null = null;
+  private dragMoved = false;
+  private dragPointerStartX = 0;
+  private dragPointerStartY = 0;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
   private hoverAbsorbTargetUid: string | null = null;
+  private tappedCombatUid: string | null = null;
+  private boundWindowBlur: (() => void) | null = null;
 
   constructor() {
     super('BattleScene');
@@ -655,20 +661,21 @@ export class BattleScene extends Phaser.Scene {
         view.shadow.setSize(Math.round(20 * view.baseScale), Math.round(6 * view.baseScale));
 
         const hpRatio = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
-        view.hpBg.setPosition(Math.round(drawX), Math.round(drawY - barYOff));
-        view.hpFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff));
+        const isDragging = this.draggingUid === unit.uid && this.dragMoved;
+        view.hpBg.setPosition(Math.round(drawX), Math.round(drawY - barYOff)).setDepth(isDragging ? 76 : 45);
+        view.hpFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff)).setDepth(isDragging ? 77 : 46);
         view.hpFill.width = Math.max(1, Math.round(24 * hpRatio));
         view.hpFill.setFillStyle(hpRatio > 0.45 ? 0x4ade80 : hpRatio > 0.2 ? 0xfbbf24 : 0xef4444);
 
         const shieldRatio = Math.max(0, Math.min(1, unit.shield / Math.max(1, unit.maxHp)));
-        view.shieldFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff - 3));
+        view.shieldFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff - 3)).setDepth(isDragging ? 77 : 46);
         view.shieldFill.width = Math.max(1, Math.round(24 * shieldRatio));
 
-        view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - barYOff - 9));
+        view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - barYOff - 9)).setDepth(isDragging ? 78 : 47);
         view.badgeText.setColor(rarity.cssColor);
         view.badgeText.setText(`T${def.tier}${rarity.shortLabel} Lv.${unit.absorbLv}`);
 
-        view.lockBadge.setPosition(Math.round(drawX + 13), Math.round(drawY - barYOff + 6));
+        view.lockBadge.setPosition(Math.round(drawX + 13), Math.round(drawY - barYOff + 6)).setDepth(isDragging ? 79 : 48);
 
         view.sprite.setTint(unit.hitFlashTimer > 0 ? 0xffaaaa : 0xffffff);
 
@@ -846,13 +853,70 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private setupPointerHandlers(): void {
+    const finishDrag = (cancelled = false) => {
+      if (this.tappedCombatUid) {
+        const combatUid = this.tappedCombatUid;
+        this.tappedCombatUid = null;
+        if (!cancelled && this.bridge) {
+          this.bridge.onSelectUnit(combatUid, true);
+        }
+      }
+
+      if (!this.draggingUid || !this.bridge) return;
+      const run = this.bridge.getRun();
+      const draggedUid = this.draggingUid;
+      const wasDragged = this.dragMoved;
+      const view = this.allyViews.get(draggedUid);
+      const targetUid = this.hoverAbsorbTargetUid;
+
+      this.draggingUid = null;
+      this.dragMoved = false;
+      this.hoverAbsorbTargetUid = null;
+
+      if (cancelled || !run || run.phase !== 'prep' || !view) {
+        if (view) {
+          view.sprite.setPosition(this.dragStartX, this.dragStartY);
+        }
+        this.syncFromBridge();
+        return;
+      }
+
+      if (!wasDragged) {
+        view.sprite.setPosition(this.dragStartX, this.dragStartY);
+        this.syncFromBridge();
+        this.bridge.onSelectUnit(draggedUid, true);
+        return;
+      }
+
+      if (targetUid) {
+        view.sprite.setPosition(this.dragStartX, this.dragStartY);
+        this.bridge.onAbsorbUnit(targetUid, draggedUid);
+      } else {
+        this.bridge.onMoveUnit(draggedUid, Math.round(view.sprite.x), Math.round(view.sprite.y));
+      }
+      this.syncFromBridge();
+    };
+
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (!this.bridge) return;
       this.bridge.sound.unlock();
       const run = this.bridge.getRun();
       if (!run) return;
+      if (
+        run.pendingCoreDraft ||
+        run.pendingImprint ||
+        run.pendingPromotion ||
+        run.pendingAwakening
+      ) {
+        return;
+      }
 
-      // Find nearest unit within generous touch hit radius (26px in 460x296 virtual space)
+      this.draggingUid = null;
+      this.dragMoved = false;
+      this.tappedCombatUid = null;
+      this.hoverAbsorbTargetUid = null;
+
+      // Find nearest unit within generous touch hit radius (28px in 460x296 virtual space)
       let hitUid: string | null = null;
       let bestDist = 28;
       for (const unit of run.units) {
@@ -874,33 +938,68 @@ export class BattleScene extends Phaser.Scene {
         }
       }
 
-      this.bridge.onSelectUnit(hitUid);
+      // Select visually inside canvas WITHOUT calling onSelectUnit (which re-renders & detaches canvas!)
+      run.selectedUnitUid = hitUid;
+      this.bridge.sound.playUiClick();
+      this.drawPrepOverlay(run);
 
       if (run.phase === 'prep') {
         const unit = run.units.find((u) => u.uid === hitUid)!;
         this.draggingUid = hitUid;
+        this.dragMoved = false;
+        this.dragPointerStartX = pointer.x;
+        this.dragPointerStartY = pointer.y;
         this.dragStartX = unit.x;
         this.dragStartY = unit.y;
         this.dragOffsetX = unit.x - pointer.x;
         this.dragOffsetY = unit.y - pointer.y;
-        this.hoverAbsorbTargetUid = null;
+      } else {
+        this.tappedCombatUid = hitUid;
+        this.dragPointerStartX = pointer.x;
+        this.dragPointerStartY = pointer.y;
       }
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
       if (!this.draggingUid || !this.bridge) return;
+      if (!pointer.isDown) {
+        finishDrag(false);
+        return;
+      }
       const run = this.bridge.getRun();
-      if (!run || run.phase !== 'prep') return;
+      if (!run || run.phase !== 'prep') {
+        finishDrag(true);
+        return;
+      }
 
       const view = this.allyViews.get(this.draggingUid);
       const draggedUnit = run.units.find((u) => u.uid === this.draggingUid);
-      if (!view || !draggedUnit) return;
+      if (!view || !draggedUnit) {
+        finishDrag(true);
+        return;
+      }
+
+      if (!this.dragMoved) {
+        if (Math.hypot(pointer.x - this.dragPointerStartX, pointer.y - this.dragPointerStartY) < 6) {
+          return;
+        }
+        this.dragMoved = true;
+      }
 
       const nx = Math.max(ALLY_MIN_X, Math.min(ALLY_MAX_X, pointer.x + this.dragOffsetX));
       const ny = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, pointer.y + this.dragOffsetY));
-      view.sprite.setPosition(Math.round(nx), Math.round(ny));
-      view.shadow.setPosition(Math.round(nx), Math.round(ny + 1));
-      view.aura.setPosition(Math.round(nx), Math.round(ny + 1));
+      const rx = Math.round(nx);
+      const ry = Math.round(ny);
+      const barYOff = Math.round(33 * view.baseScale);
+
+      view.sprite.setPosition(rx, ry).setDepth(75);
+      view.shadow.setPosition(rx, ry + 1);
+      view.aura.setPosition(rx, ry + 1);
+      view.hpBg.setPosition(rx, ry - barYOff).setDepth(76);
+      view.hpFill.setPosition(rx - 12, ry - barYOff).setDepth(77);
+      view.shieldFill.setPosition(rx - 12, ry - barYOff - 3).setDepth(77);
+      view.badgeText.setPosition(rx, ry - barYOff - 9).setDepth(78);
+      view.lockBadge.setPosition(rx + 13, ry - barYOff + 6).setDepth(79);
 
       // Check Absorb target hover (only if dragged unit is unlocked)
       let hoverTarget: string | null = null;
@@ -916,32 +1015,37 @@ export class BattleScene extends Phaser.Scene {
         }
       }
       this.hoverAbsorbTargetUid = hoverTarget;
+      if (hoverTarget) {
+        const targetUnit = run.units.find((u) => u.uid === hoverTarget);
+        const donorDef = this.bridge.catalog.alliesById[draggedUnit.defId];
+        const recipDef = targetUnit ? this.bridge.catalog.alliesById[targetUnit.defId] : null;
+        if (donorDef && recipDef) {
+          const gained = computeAbsorbGain(
+            draggedUnit.absorbLv,
+            donorDef.tier,
+            donorDef.class === recipDef.class
+          );
+          const lang = this.bridge.getMeta().settings.language ?? 'th';
+          this.absorbLabel.setText(`${getUiStrings(lang).canvasAbsorb} +${gained} Lv`);
+        }
+      }
       this.drawPrepOverlay(run);
     });
 
-    const finishDrag = () => {
-      if (!this.draggingUid || !this.bridge) return;
-      const run = this.bridge.getRun();
-      const draggedUid = this.draggingUid;
-      const view = this.allyViews.get(draggedUid);
-      const targetUid = this.hoverAbsorbTargetUid;
+    this.input.on('pointerup', () => finishDrag(false));
+    this.input.on('pointerupoutside', () => finishDrag(false));
+    this.input.on('pointercancel', () => finishDrag(true));
 
-      this.draggingUid = null;
-      this.hoverAbsorbTargetUid = null;
-
-      if (run && run.phase === 'prep' && view) {
-        if (targetUid) {
-          view.sprite.setPosition(this.dragStartX, this.dragStartY);
-          this.bridge.onAbsorbUnit(targetUid, draggedUid);
-        } else {
-          this.bridge.onMoveUnit(draggedUid, Math.round(view.sprite.x), Math.round(view.sprite.y));
-        }
+    this.boundWindowBlur = () => finishDrag(true);
+    window.addEventListener('blur', this.boundWindowBlur);
+    const cleanupBlur = () => {
+      if (this.boundWindowBlur) {
+        window.removeEventListener('blur', this.boundWindowBlur);
+        this.boundWindowBlur = null;
       }
-      this.syncFromBridge();
     };
-
-    this.input.on('pointerup', finishDrag);
-    this.input.on('pointerupoutside', finishDrag);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, cleanupBlur);
+    this.events.once(Phaser.Scenes.Events.DESTROY, cleanupBlur);
   }
 
   public update(_time: number, deltaMs: number): void {
