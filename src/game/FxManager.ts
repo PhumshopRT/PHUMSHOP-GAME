@@ -100,6 +100,7 @@ export class FxManager {
   ): void {
     if (cls === 'mage' && this.scene.textures.exists('fx_fireball')) {
       const fx = this.scene.add.sprite(x1, y1, 'fx_fireball').setScale(0.32).setDepth(55);
+      if (x2 < x1) fx.setFlipX(true);
       if (this.scene.anims.exists('anim_fx_fireball')) fx.play('anim_fx_fireball');
       this.scene.tweens.add({
         targets: fx,

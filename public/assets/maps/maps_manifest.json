@@ -1,3 +1,10 @@
 {
-  "maps": []
+  "maps": [
+    "open_forest",
+    "deep_cave",
+    "wasteland",
+    "lost_ruins",
+    "crimson_hell",
+    "split_space"
+  ]
 }

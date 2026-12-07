@@ -7,4 +7,8 @@ dist/
 Thumbs.db
 __pycache__/
 *.pyc
+output/
+tools/character-pipeline/pixelfx/
+
+
 

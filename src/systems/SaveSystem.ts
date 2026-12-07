@@ -12,12 +12,21 @@ export const DEFAULT_SETTINGS: UserSettings = {
   battleSpeed: 1
 };
 
+const ALL_STAGES: MetaSaveV1['unlockedStages'] = [
+  'open_forest',
+  'deep_cave',
+  'wasteland',
+  'lost_ruins',
+  'crimson_hell',
+  'split_space'
+];
+
 export function createDefaultSave(): MetaSaveV1 {
   return {
     version: 1,
     originite: 12,
     upgrades: {},
-    unlockedStages: ['open_forest'],
+    unlockedStages: [...ALL_STAGES],
     bestWaveByStage: {},
     totalRuns: 0,
     totalWins: 0,
@@ -42,10 +51,13 @@ function validateSave(raw: unknown): MetaSaveV1 | null {
     }
   }
 
-  const unlockedStages = Array.isArray(raw.unlockedStages)
-    ? raw.unlockedStages.filter((s): s is MetaSaveV1['unlockedStages'][number] => typeof s === 'string')
-    : base.unlockedStages;
-  if (!unlockedStages.includes('open_forest')) unlockedStages.unshift('open_forest');
+  const unlockedSet = new Set<MetaSaveV1['unlockedStages'][number]>(
+    Array.isArray(raw.unlockedStages)
+      ? raw.unlockedStages.filter((s): s is MetaSaveV1['unlockedStages'][number] => typeof s === 'string')
+      : base.unlockedStages
+  );
+  for (const st of ALL_STAGES) unlockedSet.add(st);
+  const unlockedStages = [...unlockedSet];
 
   const bestWaveByStage: Record<string, number> = {};
   if (isRecord(raw.bestWaveByStage)) {

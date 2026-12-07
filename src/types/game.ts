@@ -291,6 +291,7 @@ export interface CombatEvent {
   value?: number;
   classId?: ClassId;
   fxKey?: string;
+  flipX?: boolean;
   isBoss?: boolean;
 }
 

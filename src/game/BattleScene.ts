@@ -351,7 +351,7 @@ export class BattleScene extends Phaser.Scene {
 
       if (!view) {
         const auraColor = RARITY_GLOW_HEX[def.grade] ?? 0x090a14;
-        const aura = this.add.ellipse(unit.x, unit.y - 10, 26, 26, auraColor, def.tier >= 2 || def.class === 'jester' ? 0.34 : 0).setDepth(9);
+        const aura = this.add.ellipse(unit.x, unit.y - 10, 26, 26, auraColor, 0).setDepth(9).setVisible(false);
         const shadow = this.add.ellipse(unit.x, unit.y + 1, 18, 6, 0x090a14, 0.45).setDepth(10);
         const sprite = this.add.sprite(unit.x, unit.y, texKey).setDepth(Math.round(unit.y));
         sprite.setOrigin(def.assets.anchor[0], def.assets.anchor[1]);
@@ -406,7 +406,7 @@ export class BattleScene extends Phaser.Scene {
       const drawX = this.draggingUid === unit.uid ? view.sprite.x : unit.x;
       const drawY = this.draggingUid === unit.uid ? view.sprite.y : unit.y;
 
-      view.aura.setVisible(!dead && (def.tier >= 2 || def.class === 'jester'));
+      view.aura.setVisible(false);
       view.sprite.setVisible(!dead);
       view.shadow.setVisible(!dead);
       view.hpBg.setVisible(!dead);
@@ -660,7 +660,7 @@ export class BattleScene extends Phaser.Scene {
         this.fx.spawnProjectile(ev.x, ev.y, ev.targetX, ev.targetY, ev.classId ?? 'archer');
       } else if (ev.type === 'hit' || ev.type === 'crit') {
         if (ev.fxKey) {
-          this.fx.playFx(ev.fxKey, ev.x, ev.y);
+          this.fx.playFx(ev.fxKey, ev.x, ev.y, { flipX: ev.flipX });
         }
         if (ev.value) {
           this.fx.spawnDamageNumber(ev.x, ev.y, ev.value, ev.type === 'crit' ? 'crit' : 'normal');

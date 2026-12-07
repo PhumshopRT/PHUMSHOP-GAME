@@ -234,37 +234,94 @@ input:focus-visible {
   box-shadow: 0 0 0 2px #a855f7, inset 0 0 18px rgba(103, 232, 249, 0.45);
 }
 
+.slot-frame::after {
+  content: '';
+  position: absolute;
+  inset: 6px;
+  pointer-events: none;
+  z-index: 4;
+  background: linear-gradient(
+    180deg,
+    rgba(20, 16, 28, 0.35) 0%,
+    rgba(20, 16, 28, 0) 14%,
+    rgba(20, 16, 28, 0) 86%,
+    rgba(20, 16, 28, 0.38) 100%
+  );
+  box-shadow: inset 0 0 0 2px #14101c;
+}
+
 .slot-grid {
   position: relative;
   z-index: 2;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  background: #241d2c;
-  padding: 2px;
+  gap: 5px;
+  background: #1a1423;
+  padding: 3px;
 }
 
 .slot-cell {
   aspect-ratio: 1 / 0.88;
-  background: linear-gradient(180deg, #b6afa7 0%, #dcd7cf 24%, #dcd7cf 76%, #9f9890 100%);
-  border-left: 2px solid #f4f1ea;
-  border-right: 2px solid #8a827a;
-  border-bottom: 1px solid rgba(55, 45, 65, 0.28);
+  background: linear-gradient(180deg, #b6afa7 0%, #ded9d1 20%, #ebe6de 50%, #dcd7cf 80%, #9b948c 100%);
+  border-left: 2px solid #f7f4ed;
+  border-right: 2px solid #7d756e;
+  border-bottom: 1px solid rgba(55, 45, 65, 0.34);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 2px;
   position: relative;
+  overflow: hidden;
 }
 
 .slot-cell.winning {
   background: linear-gradient(180deg, #fde68a 0%, #fef9c3 50%, #f59e0b 100%);
   box-shadow: inset 0 0 0 2px #b45309;
+  animation: winPulse 420ms steps(2) infinite alternate;
 }
 
-.slot-cell.spinning {
-  filter: brightness(1.1);
-  transform: translateY(-3px);
+.slot-cell.rolling img {
+  animation: reelBlur 110ms steps(3) infinite;
+}
+
+.slot-cell.landed {
+  animation: reelLand 140ms steps(3) 1;
+}
+
+@keyframes reelBlur {
+  0% {
+    transform: translateY(-4px);
+    filter: brightness(1.08);
+  }
+  50% {
+    transform: translateY(3px);
+    filter: brightness(0.96);
+  }
+  100% {
+    transform: translateY(-2px);
+    filter: brightness(1.04);
+  }
+}
+
+@keyframes reelLand {
+  0% {
+    transform: translateY(4px);
+  }
+  65% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(0);
+  }
+}
+
+@keyframes winPulse {
+  from {
+    filter: brightness(1);
+  }
+  to {
+    filter: brightness(1.12);
+  }
 }
 
 .slot-cell img {

@@ -73,6 +73,10 @@ export class GameApp {
   private selectedDifficulty: Difficulty = 'normal';
   private activeModal: ActiveModal = 'hub';
   private isSpinning = false;
+  private spinningCols: [boolean, boolean, boolean] = [false, false, false];
+  private landedCols: [boolean, boolean, boolean] = [false, false, false];
+  private displayGrid: SlotSymbol[] | null = null;
+  private spinRollTimer: number | null = null;
   private toastText = '';
   private toastTimer: number | null = null;
   private mountEl: HTMLElement | null = null;
@@ -210,9 +214,7 @@ export class GameApp {
       return;
     }
 
-    this.isSpinning = true;
-    this.render();
-
+    const prevGrid = [...this.run.slotGrid];
     const prevCount = this.run.units.length;
     const outcome = executeSpin(
       this.run,
@@ -227,34 +229,90 @@ export class GameApp {
       return;
     }
 
-    // Staggered reel animation ticks
-    for (let col = 0; col < 3; col++) {
-      window.setTimeout(() => this.sound.playReelTick(col), col * 90);
-      window.setTimeout(() => this.sound.playReelStop(col), 220 + col * 110);
+    this.isSpinning = true;
+    this.spinningCols = [true, true, true];
+    this.landedCols = [false, false, false];
+    this.displayGrid = prevGrid;
+    this.render();
+
+    if (this.spinRollTimer !== null) {
+      window.clearInterval(this.spinRollTimer);
     }
 
-    window.setTimeout(() => {
-      this.isSpinning = false;
-      if (!this.run) return;
-      if (outcome.isJackpot) {
-        this.sound.playJackpot();
-        this.scene?.playJackpotFx();
-        this.showToast('PRISM JACKPOT! 5-Star Prism Unit Summoned!');
-      } else if (outcome.wins.length > 0) {
-        this.sound.playPaylineWin(outcome.wins.length);
-        const added = this.run.units.slice(prevCount);
-        for (const u of added) {
-          this.scene?.playSummonFx(u.x, u.y, false);
+    this.spinRollTimer = window.setInterval(() => {
+      if (!this.displayGrid) return;
+      for (let i = 0; i < 9; i++) {
+        const col = i % 3;
+        if (this.spinningCols[col]) {
+          this.displayGrid[i] = ALL_SYMBOLS[Math.floor(Math.random() * ALL_SYMBOLS.length)];
         }
-        if (outcome.autoRerolledByBell) {
-          this.showToast('Twisted Bell rerolled a miss into a win!');
-        }
-      } else if (outcome.autoRerolledByBell) {
-        this.showToast('Twisted Bell triggered a free reroll!');
       }
-      this.render();
-      this.scene?.syncFromBridge();
-    }, 460);
+      this.updateSlotCellsFast();
+    }, 55);
+
+    const stopDelays = [220, 340, 460];
+    stopDelays.forEach((delay, col) => {
+      window.setTimeout(() => this.sound.playReelTick(col), col * 90);
+      window.setTimeout(() => {
+        if (!this.run) return;
+        this.spinningCols[col] = false;
+        this.landedCols[col] = true;
+        if (this.displayGrid) {
+          for (let row = 0; row < 3; row++) {
+            const idx = row * 3 + col;
+            this.displayGrid[idx] = this.run.slotGrid[idx];
+          }
+        }
+        this.sound.playReelStop(col);
+
+        if (col < 2) {
+          this.render();
+          return;
+        }
+
+        if (this.spinRollTimer !== null) {
+          window.clearInterval(this.spinRollTimer);
+          this.spinRollTimer = null;
+        }
+        this.isSpinning = false;
+        this.spinningCols = [false, false, false];
+        this.landedCols = [false, false, false];
+        this.displayGrid = null;
+
+        if (outcome.isJackpot) {
+          this.sound.playJackpot();
+          this.scene?.playJackpotFx();
+          this.showToast('PRISM JACKPOT! 5-Star Prism Unit Summoned!');
+        } else if (outcome.wins.length > 0) {
+          this.sound.playPaylineWin(outcome.wins.length);
+          const added = this.run.units.slice(prevCount);
+          for (const u of added) {
+            this.scene?.playSummonFx(u.x, u.y, false);
+          }
+          if (outcome.autoRerolledByBell) {
+            this.showToast('Twisted Bell rerolled a miss into a win!');
+          }
+        } else if (outcome.autoRerolledByBell) {
+          this.showToast('Twisted Bell triggered a free reroll!');
+        }
+        this.render();
+        this.scene?.syncFromBridge();
+      }, delay);
+    });
+  }
+
+  private updateSlotCellsFast(): void {
+    if (!this.displayGrid) return;
+    const cells = this.root.querySelectorAll<HTMLElement>('.slot-cell');
+    cells.forEach((cell, idx) => {
+      const sym = this.displayGrid?.[idx];
+      if (!sym) return;
+      const img = cell.querySelector<HTMLImageElement>('img');
+      if (img) {
+        img.src = this.slotIcons[sym] ?? '';
+        img.alt = CLASS_NAMES[sym];
+      }
+    });
   }
 
   private handleNudge(col: 0 | 1 | 2, dir: -1 | 1): void {
@@ -415,7 +473,7 @@ export class GameApp {
   }
 
   private renderPaylineLines(): string {
-    if (!this.run || this.run.lastWins.length === 0) return '';
+    if (!this.run || this.isSpinning || this.run.lastWins.length === 0) return '';
     const coords = [
       [16.6, 16.6],
       [50, 16.6],
@@ -452,7 +510,7 @@ export class GameApp {
     const spinCost = run ? getSpinCost(run) : 100;
 
     const winningCellSet = new Set<number>();
-    if (run) {
+    if (run && !this.isSpinning) {
       for (const w of run.lastWins) {
         for (const c of w.cells) winningCellSet.add(c);
       }
@@ -519,12 +577,14 @@ export class GameApp {
             <div class="slot-machine-stage">
               <div class="slot-frame ${run?.lastSpinWasJackpot ? 'jackpot' : ''}">
                 <div class="slot-grid">
-                  ${(run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
+                  ${(this.displayGrid ?? run?.slotGrid ?? (Array(9).fill('warrior') as SlotSymbol[]))
                     .map((sym: SlotSymbol, idx: number) => {
+                      const col = idx % 3;
                       const winCls = winningCellSet.has(idx) ? 'winning' : '';
-                      const spinCls = this.isSpinning ? 'spinning' : '';
+                      const spinCls = this.spinningCols[col] ? 'rolling' : '';
+                      const landCls = this.landedCols[col] ? 'landed' : '';
                       return `
-                        <div class="slot-cell ${winCls} ${spinCls}" data-col="${idx % 3}">
+                        <div class="slot-cell ${winCls} ${spinCls} ${landCls}" data-col="${col}">
                           <img class="pixel-img" src="${this.slotIcons[sym] ?? ''}" alt="${CLASS_NAMES[sym]}" width="48" height="48" />
                         </div>
                       `;
@@ -647,8 +707,8 @@ export class GameApp {
               <div class="art-status">
                 ${
                   this.catalog.source === 'codex_manifest'
-                    ? `Sprites: Codex Roster (${this.catalog.allies.length} units)`
-                    : 'Sprites: Pixel Placeholders (Auto-swaps when Codex assets ready)'
+                    ? `Sprites: Pixel-Forge AI Roster (${this.catalog.allies.length} units)`
+                    : 'Sprites: Pixel Fallbacks'
                 }
               </div>
             </div>

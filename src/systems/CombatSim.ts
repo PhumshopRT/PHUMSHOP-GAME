@@ -408,17 +408,39 @@ export function stepCombatSim(
           });
         }
 
+        if (enemy.archetype === 'ranged') {
+          events.push({
+            type: 'projectile',
+            x: enemy.x - 10,
+            y: enemy.y - 14,
+            targetX: targetAlly.x,
+            targetY: targetAlly.y - 14,
+            classId: 'mage',
+            fxKey: 'fireball'
+          });
+        }
+
         if (incoming > 0) {
           targetAlly.hp -= incoming;
           targetAlly.hitFlashTimer = 0.14;
           targetAlly.animState = 'hit';
           targetAlly.animTimer = 0.2;
+          const enemyFx = enemy.isBoss
+            ? 'ground-slam'
+            : enemy.archetype === 'brute'
+              ? 'heavy-cleave'
+              : enemy.archetype === 'ranged'
+                ? 'zap-hit'
+                : enemy.archetype === 'elite'
+                  ? 'sword-slash'
+                  : 'hit-spark';
           events.push({
             type: 'hit',
             x: targetAlly.x,
             y: targetAlly.y,
             value: incoming,
-            fxKey: enemy.isBoss ? 'ground-slam' : 'hit-spark',
+            fxKey: enemyFx,
+            flipX: true,
             isBoss: enemy.isBoss
           });
         }

@@ -7783,14 +7783,10 @@
       "visual_recipe": {
         "skin": "olive",
         "hair_ramp": 0,
-        "head": "crop",
-        "headgear": "hood",
-        "armor": "leaf_mail",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "leaf_cloak",
-        "mount": "none",
-        "heraldry": 0
+        "species": "moss goblin",
+        "silhouette": "grunt",
+        "stage_material": "moss, bark, leaf enamel",
+        "faction_motif": "leaves / antlers"
       },
       "base_stats": {
         "hp": 55,
@@ -7825,14 +7821,10 @@
       "visual_recipe": {
         "skin": "olive",
         "hair_ramp": 0,
-        "head": "wave",
-        "headgear": "hood",
-        "armor": "leaf_mail",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "leaf_cloak",
-        "mount": "none",
-        "heraldry": 1
+        "species": "briar eye-wisp",
+        "silhouette": "ranged",
+        "stage_material": "moss, bark, leaf enamel",
+        "faction_motif": "leaves / antlers"
       },
       "base_stats": {
         "hp": 55,
@@ -7867,14 +7859,10 @@
       "visual_recipe": {
         "skin": "olive",
         "hair_ramp": 0,
-        "head": "beard",
-        "headgear": "hood",
-        "armor": "leaf_mail",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "leaf_cloak",
-        "mount": "none",
-        "heraldry": 2
+        "species": "bark plated boar",
+        "silhouette": "brute",
+        "stage_material": "moss, bark, leaf enamel",
+        "faction_motif": "leaves / antlers"
       },
       "base_stats": {
         "hp": 55,
@@ -7909,14 +7897,10 @@
       "visual_recipe": {
         "skin": "olive",
         "hair_ramp": 0,
-        "head": "spike",
-        "headgear": "hood",
-        "armor": "leaf_mail",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "leaf_cloak",
-        "mount": "none",
-        "heraldry": 3
+        "species": "thornback hound",
+        "silhouette": "elite",
+        "stage_material": "moss, bark, leaf enamel",
+        "faction_motif": "leaves / antlers"
       },
       "base_stats": {
         "hp": 55,
@@ -7951,14 +7935,10 @@
       "visual_recipe": {
         "skin": "cool",
         "hair_ramp": 1,
-        "head": "crop",
-        "headgear": "goggles",
-        "armor": "void_scale",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "runes",
-        "mount": "none",
-        "heraldry": 4
+        "species": "cave skitter",
+        "silhouette": "grunt",
+        "stage_material": "obsidian, crystal, cold teal",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 81,
@@ -7993,14 +7973,10 @@
       "visual_recipe": {
         "skin": "cool",
         "hair_ramp": 1,
-        "head": "wave",
-        "headgear": "goggles",
-        "armor": "void_scale",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "runes",
-        "mount": "none",
-        "heraldry": 5
+        "species": "crystal spitter",
+        "silhouette": "ranged",
+        "stage_material": "obsidian, crystal, cold teal",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 81,
@@ -8035,14 +8011,10 @@
       "visual_recipe": {
         "skin": "cool",
         "hair_ramp": 1,
-        "head": "beard",
-        "headgear": "goggles",
-        "armor": "void_scale",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "runes",
-        "mount": "none",
-        "heraldry": 6
+        "species": "obsidian shell-mauler",
+        "silhouette": "brute",
+        "stage_material": "obsidian, crystal, cold teal",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 81,
@@ -8077,14 +8049,10 @@
       "visual_recipe": {
         "skin": "cool",
         "hair_ramp": 1,
-        "head": "spike",
-        "headgear": "goggles",
-        "armor": "void_scale",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "runes",
-        "mount": "none",
-        "heraldry": 7
+        "species": "prism stalker",
+        "silhouette": "elite",
+        "stage_material": "obsidian, crystal, cold teal",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 81,
@@ -8119,14 +8087,10 @@
       "visual_recipe": {
         "skin": "warm",
         "hair_ramp": 2,
-        "head": "crop",
-        "headgear": "iron_cap",
-        "armor": "brigandine",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "pack",
-        "mount": "none",
-        "heraldry": 8
+        "species": "dust imp",
+        "silhouette": "grunt",
+        "stage_material": "sandstone, rust, bone",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 107,
@@ -8161,14 +8125,10 @@
       "visual_recipe": {
         "skin": "warm",
         "hair_ramp": 2,
-        "head": "wave",
-        "headgear": "iron_cap",
-        "armor": "brigandine",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "pack",
-        "mount": "none",
-        "heraldry": 9
+        "species": "sand hexer",
+        "silhouette": "ranged",
+        "stage_material": "sandstone, rust, bone",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 107,
@@ -8203,14 +8163,10 @@
       "visual_recipe": {
         "skin": "warm",
         "hair_ramp": 2,
-        "head": "beard",
-        "headgear": "iron_cap",
-        "armor": "brigandine",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "pack",
-        "mount": "none",
-        "heraldry": 10
+        "species": "scrap tusk-ogre",
+        "silhouette": "brute",
+        "stage_material": "sandstone, rust, bone",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 107,
@@ -8245,14 +8201,10 @@
       "visual_recipe": {
         "skin": "warm",
         "hair_ramp": 2,
-        "head": "spike",
-        "headgear": "iron_cap",
-        "armor": "brigandine",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "pack",
-        "mount": "none",
-        "heraldry": 11
+        "species": "bloodtail runner",
+        "silhouette": "elite",
+        "stage_material": "sandstone, rust, bone",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 107,
@@ -8287,14 +8239,10 @@
       "visual_recipe": {
         "skin": "ashen",
         "hair_ramp": 3,
-        "head": "crop",
-        "headgear": "crest",
-        "armor": "rune_robe",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "long_cape",
-        "mount": "none",
-        "heraldry": 12
+        "species": "ruin husk",
+        "silhouette": "grunt",
+        "stage_material": "carved stone, bronze, runes",
+        "faction_motif": "runes / stars"
       },
       "base_stats": {
         "hp": 133,
@@ -8329,14 +8277,10 @@
       "visual_recipe": {
         "skin": "ashen",
         "hair_ramp": 3,
-        "head": "wave",
-        "headgear": "crest",
-        "armor": "rune_robe",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "long_cape",
-        "mount": "none",
-        "heraldry": 13
+        "species": "glyph eye-orb",
+        "silhouette": "ranged",
+        "stage_material": "carved stone, bronze, runes",
+        "faction_motif": "runes / stars"
       },
       "base_stats": {
         "hp": 133,
@@ -8371,14 +8315,10 @@
       "visual_recipe": {
         "skin": "ashen",
         "hair_ramp": 3,
-        "head": "beard",
-        "headgear": "crest",
-        "armor": "rune_robe",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "long_cape",
-        "mount": "none",
-        "heraldry": 14
+        "species": "stonebound juggernaut",
+        "silhouette": "brute",
+        "stage_material": "carved stone, bronze, runes",
+        "faction_motif": "runes / stars"
       },
       "base_stats": {
         "hp": 133,
@@ -8413,14 +8353,10 @@
       "visual_recipe": {
         "skin": "ashen",
         "hair_ramp": 3,
-        "head": "spike",
-        "headgear": "crest",
-        "armor": "rune_robe",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "long_cape",
-        "mount": "none",
-        "heraldry": 15
+        "species": "runic bone-hound",
+        "silhouette": "elite",
+        "stage_material": "carved stone, bronze, runes",
+        "faction_motif": "runes / stars"
       },
       "base_stats": {
         "hp": 133,
@@ -8455,14 +8391,10 @@
       "visual_recipe": {
         "skin": "deep",
         "hair_ramp": 4,
-        "head": "crop",
-        "headgear": "antlers",
-        "armor": "bone_carapace",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "tail",
-        "mount": "none",
-        "heraldry": 16
+        "species": "cinder imp",
+        "silhouette": "grunt",
+        "stage_material": "charcoal, ember, horn",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 159,
@@ -8497,14 +8429,10 @@
       "visual_recipe": {
         "skin": "deep",
         "hair_ramp": 4,
-        "head": "wave",
-        "headgear": "antlers",
-        "armor": "bone_carapace",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "tail",
-        "mount": "none",
-        "heraldry": 17
+        "species": "ember bat-orb",
+        "silhouette": "ranged",
+        "stage_material": "charcoal, ember, horn",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 159,
@@ -8539,14 +8467,10 @@
       "visual_recipe": {
         "skin": "deep",
         "hair_ramp": 4,
-        "head": "beard",
-        "headgear": "antlers",
-        "armor": "bone_carapace",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "tail",
-        "mount": "none",
-        "heraldry": 18
+        "species": "hellforged tusker",
+        "silhouette": "brute",
+        "stage_material": "charcoal, ember, horn",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 159,
@@ -8581,14 +8505,10 @@
       "visual_recipe": {
         "skin": "deep",
         "hair_ramp": 4,
-        "head": "spike",
-        "headgear": "antlers",
-        "armor": "bone_carapace",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "tail",
-        "mount": "none",
-        "heraldry": 19
+        "species": "ash-wing reaver",
+        "silhouette": "elite",
+        "stage_material": "charcoal, ember, horn",
+        "faction_motif": "bandana / spikes"
       },
       "base_stats": {
         "hp": 159,
@@ -8623,14 +8543,10 @@
       "visual_recipe": {
         "skin": "blue",
         "hair_ramp": 5,
-        "head": "crop",
-        "headgear": "prism_crest",
-        "armor": "void_scale",
-        "weapon": "short_sword",
-        "offhand": "none",
-        "back": "wings",
-        "mount": "none",
-        "heraldry": 20
+        "species": "rift gnawer",
+        "silhouette": "grunt",
+        "stage_material": "void glass, fracture light, spectral blue",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 185,
@@ -8665,14 +8581,10 @@
       "visual_recipe": {
         "skin": "blue",
         "hair_ramp": 5,
-        "head": "wave",
-        "headgear": "prism_crest",
-        "armor": "void_scale",
-        "weapon": "staff",
-        "offhand": "none",
-        "back": "wings",
-        "mount": "none",
-        "heraldry": 21
+        "species": "split-space wisp",
+        "silhouette": "ranged",
+        "stage_material": "void glass, fracture light, spectral blue",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 185,
@@ -8707,14 +8619,10 @@
       "visual_recipe": {
         "skin": "blue",
         "hair_ramp": 5,
-        "head": "beard",
-        "headgear": "prism_crest",
-        "armor": "void_scale",
-        "weapon": "axe",
-        "offhand": "none",
-        "back": "wings",
-        "mount": "none",
-        "heraldry": 22
+        "species": "rift plated behemoth",
+        "silhouette": "brute",
+        "stage_material": "void glass, fracture light, spectral blue",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 185,
@@ -8749,14 +8657,10 @@
       "visual_recipe": {
         "skin": "blue",
         "hair_ramp": 5,
-        "head": "spike",
-        "headgear": "prism_crest",
-        "armor": "void_scale",
-        "weapon": "rune_blade",
-        "offhand": "none",
-        "back": "wings",
-        "mount": "none",
-        "heraldry": 23
+        "species": "fracture wraith-hound",
+        "silhouette": "elite",
+        "stage_material": "void glass, fracture light, spectral blue",
+        "faction_motif": "horns / eldritch eye"
       },
       "base_stats": {
         "hp": 185,
@@ -8778,6 +8682,70 @@
       }
     }
   ],
+  "monster_designs": {
+    "archetypes": [
+      "hunched goblin swarm",
+      "winged eye-wisp shooter",
+      "low plated quadruped brute",
+      "long-backed bone hound elite"
+    ],
+    "stages": {
+      "1": {
+        "material": "moss, bark, leaf enamel",
+        "species": {
+          "grunt": "moss goblin",
+          "ranged": "briar eye-wisp",
+          "brute": "bark plated boar",
+          "elite": "thornback hound"
+        }
+      },
+      "2": {
+        "material": "obsidian, crystal, cold teal",
+        "species": {
+          "grunt": "cave skitter",
+          "ranged": "crystal spitter",
+          "brute": "obsidian shell-mauler",
+          "elite": "prism stalker"
+        }
+      },
+      "3": {
+        "material": "sandstone, rust, bone",
+        "species": {
+          "grunt": "dust imp",
+          "ranged": "sand hexer",
+          "brute": "scrap tusk-ogre",
+          "elite": "bloodtail runner"
+        }
+      },
+      "4": {
+        "material": "carved stone, bronze, runes",
+        "species": {
+          "grunt": "ruin husk",
+          "ranged": "glyph eye-orb",
+          "brute": "stonebound juggernaut",
+          "elite": "runic bone-hound"
+        }
+      },
+      "5": {
+        "material": "charcoal, ember, horn",
+        "species": {
+          "grunt": "cinder imp",
+          "ranged": "ember bat-orb",
+          "brute": "hellforged tusker",
+          "elite": "ash-wing reaver"
+        }
+      },
+      "6": {
+        "material": "void glass, fracture light, spectral blue",
+        "species": {
+          "grunt": "rift gnawer",
+          "ranged": "split-space wisp",
+          "brute": "rift plated behemoth",
+          "elite": "fracture wraith-hound"
+        }
+      }
+    }
+  },
   "bosses": [
     {
       "id": "boss_forest_treant",
