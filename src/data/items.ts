@@ -16,10 +16,17 @@ export const SHOP_ITEMS: ItemDef[] = [
     kind: 'consumable'
   },
   {
+    id: 'golden_lever',
+    name: 'Golden Lever',
+    costEssence: 6,
+    description: 'Boosts Rare, Legendary & Prism summon odds by 2.5x on your next spin.',
+    kind: 'consumable'
+  },
+  {
     id: 'fate_stone_basic',
     name: 'Fate Stone',
     costEssence: 5,
-    description: 'Summons a random Tier 2 Advanced unit directly onto the field.',
+    description: 'Summons a random Tier 2 Uncommon unit directly onto the field.',
     kind: 'consumable'
   },
   {
@@ -27,6 +34,13 @@ export const SHOP_ITEMS: ItemDef[] = [
     name: 'Breeze Fate Stone',
     costEssence: 9,
     description: 'Summons a random Tier 3 Rare unit with a bonus Imprint.',
+    kind: 'consumable'
+  },
+  {
+    id: 'fate_stone_legendary',
+    name: 'Legendary Fate Stone',
+    costEssence: 13,
+    description: 'Summons a random Tier 4 Legendary champion directly onto the field!',
     kind: 'consumable'
   },
   {

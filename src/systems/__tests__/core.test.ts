@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import {
+  ALLY_MAX_X,
+  ALLY_MIN_X,
+  BOSS_LANE_Y,
+  WALK_MAX_Y,
+  WALK_MIN_Y
+} from '../../data/arenaBounds';
 import { getRosterCatalog } from '../../data/fallbackRoster';
 import { IMPRINTS } from '../../data/imprints';
 import {
@@ -8,16 +15,18 @@ import {
   resolveImprintDecision
 } from '../ArmySystem';
 import { createWaveRuntime, stepCombatSim } from '../CombatSim';
-import { createNewRun } from '../RunManager';
+import { createNewRun, upgradeSlotLuck } from '../RunManager';
 import { createDefaultSave, loadMetaSave, writeMetaSave } from '../SaveSystem';
 import {
   canSpin,
   checkFullJackpot,
+  computeSummonOdds,
   createUnitInstance,
   evaluatePaylines,
   executeSpin,
   getSpinCost,
-  nudgeColumn
+  nudgeColumn,
+  rollSummonTier
 } from '../SlotEngine';
 import { SlotSymbol } from '../../types/game';
 
@@ -216,5 +225,108 @@ describe('Slotbound Pixel Core Simulation', () => {
       stepCombatSim(normRun, rt1, meta, catalog, 0.1, () => 0.5);
     }
     expect(normRun.units.some((u) => u.attackSeq > 0)).toBe(true);
+  });
+
+  it('keeps all allies, spawned enemies, and bosses strictly inside walkable ground Y bounds', () => {
+    const meta = createDefaultSave();
+    const run = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+
+    for (const u of run.units) {
+      expect(u.x).toBeGreaterThanOrEqual(ALLY_MIN_X);
+      expect(u.x).toBeLessThanOrEqual(ALLY_MAX_X);
+      expect(u.y).toBeGreaterThanOrEqual(WALK_MIN_Y);
+      expect(u.y).toBeLessThanOrEqual(WALK_MAX_Y);
+    }
+
+    for (let idx = 0; idx < 24; idx++) {
+      const def = catalog.allies[idx % catalog.allies.length];
+      const u = createUnitInstance(def.id, catalog, idx, imprintIds, () => (idx % 10) / 10);
+      expect(u.x).toBeGreaterThanOrEqual(ALLY_MIN_X);
+      expect(u.x).toBeLessThanOrEqual(ALLY_MAX_X);
+      expect(u.y).toBeGreaterThanOrEqual(WALK_MIN_Y);
+      expect(u.y).toBeLessThanOrEqual(WALK_MAX_Y);
+      run.units.push(u);
+    }
+
+    run.wave = 10;
+    const rtBoss = createWaveRuntime(run, catalog, () => 0.25);
+    let sawBossSpawn = false;
+    for (let i = 0; i < 60; i++) {
+      const hadBoss = rtBoss.enemies.some((e) => e.isBoss);
+      stepCombatSim(run, rtBoss, meta, catalog, 0.1, () => (i % 7) / 7);
+      const boss = rtBoss.enemies.find((e) => e.isBoss);
+      if (!hadBoss && boss) {
+        sawBossSpawn = true;
+        expect(boss.y).toBeGreaterThanOrEqual(WALK_MIN_Y);
+        expect(boss.y).toBeLessThanOrEqual(WALK_MAX_Y);
+        expect(Math.abs(boss.y - BOSS_LANE_Y)).toBeLessThan(3);
+      }
+      for (const u of run.units) {
+        expect(u.y).toBeGreaterThanOrEqual(WALK_MIN_Y);
+        expect(u.y).toBeLessThanOrEqual(WALK_MAX_Y);
+      }
+      for (const e of rtBoss.enemies) {
+        expect(e.y).toBeGreaterThanOrEqual(WALK_MIN_Y);
+        expect(e.y).toBeLessThanOrEqual(WALK_MAX_Y);
+      }
+    }
+    expect(sawBossSpawn).toBe(true);
+  });
+
+  it('computes 5-tier Slotbound rarity odds and summons Common through Prism tiers on winning paylines', () => {
+    const meta = createDefaultSave();
+    const run = createNewRun('wasteland', 'normal', meta, catalog, () => 0.5);
+
+    const baseOdds = computeSummonOdds(run, meta, 1);
+    expect(baseOdds.uncommon).toBe(15);
+    expect(baseOdds.rare).toBe(3);
+    expect(baseOdds.legendary).toBe(0.1);
+    expect(baseOdds.prism).toBe(0.02);
+    expect(baseOdds.common).toBe(81.88);
+    expect(
+      Number((baseOdds.common + baseOdds.uncommon + baseOdds.rare + baseOdds.legendary + baseOdds.prism).toFixed(2))
+    ).toBe(100);
+
+    // Upgrade Slot Luck + activate Golden Lever
+    run.gold = 2000;
+    const up = upgradeSlotLuck(run);
+    expect(up.ok).toBe(true);
+    expect(run.slotLuckLv).toBe(1);
+    run.goldenLeverActive = true;
+    const boosted = computeSummonOdds(run, meta, 2);
+    expect(boosted.rare).toBeGreaterThan(baseOdds.rare);
+    expect(boosted.legendary).toBeGreaterThan(baseOdds.legendary);
+    expect(boosted.prism).toBeGreaterThan(baseOdds.prism);
+
+    // Roll verification across all 5 tiers
+    expect(rollSummonTier(baseOdds, () => 0.0001).tier).toBe(5);
+    expect(rollSummonTier(baseOdds, () => 0.0005).tier).toBe(4);
+    expect(rollSummonTier(baseOdds, () => 0.015).tier).toBe(3);
+    expect(rollSummonTier(baseOdds, () => 0.1).tier).toBe(2);
+    expect(rollSummonTier(baseOdds, () => 0.5).tier).toBe(1);
+
+    // Spin resets Golden Lever and populates summonedUnits with metadata
+    run.commandLimit = 20;
+    const spinSeq = [
+      // 9 reel cells (all warrior = jackpot, or 3 top row warrior + others different)
+      0.01, 0.01, 0.01,
+      0.35, 0.65, 0.8,
+      0.5, 0.7, 0.9,
+      // 1 payline roll -> 0.005 (Hits Rare or Legendary depending on boosted odds!)
+      0.005,
+      // Imprint / placement fallbacks
+      0.5, 0.5, 0.5
+    ];
+    let idx = 0;
+    const seqRng = () => {
+      const val = spinSeq[idx] ?? 0.5;
+      idx += 1;
+      return val;
+    };
+    const outcome = executeSpin(run, meta, catalog, imprintIds, seqRng);
+    expect(outcome).not.toBeNull();
+    expect(run.goldenLeverActive).toBe(false);
+    expect(outcome!.summonedUnits.length).toBeGreaterThan(0);
+    expect(outcome!.summonedUnits[0].tier).toBeGreaterThanOrEqual(3);
   });
 });

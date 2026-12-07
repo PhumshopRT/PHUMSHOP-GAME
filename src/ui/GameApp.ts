@@ -5,6 +5,7 @@ import { getRosterCatalog } from '../data/fallbackRoster';
 import { IMPRINTS_BY_ID } from '../data/imprints';
 import { ITEMS_BY_ID } from '../data/items';
 import { META_TREE } from '../data/metaTree';
+import { getRarityDisplay, RARITY_BY_TIER, RARITY_TIER_ORDER } from '../data/rarities';
 import { STAGES, STAGES_BY_ID } from '../data/stages';
 import { resolveAvailableStageMaps, resolveSlotIconUrls } from '../game/AssetLoader';
 import { BattleScene } from '../game/BattleScene';
@@ -27,10 +28,20 @@ import {
   prepareUnitsForCombat,
   rerollShop,
   selectCoreChoice,
+  upgradeSlotLuck,
   useInventoryItem
 } from '../systems/RunManager';
 import { loadMetaSave, resetMetaSave, writeMetaSave } from '../systems/SaveSystem';
-import { ALL_SYMBOLS, canSpin, executeSpin, getSpinCost, nudgeColumn } from '../systems/SlotEngine';
+import {
+  ALL_SYMBOLS,
+  canSpin,
+  computeSummonOdds,
+  executeSpin,
+  getSlotLuckUpgradeCost,
+  getSpinCost,
+  MAX_SLOT_LUCK_LV,
+  nudgeColumn
+} from '../systems/SlotEngine';
 import {
   ClassId,
   Difficulty,
@@ -38,7 +49,8 @@ import {
   RosterCatalog,
   RunState,
   SlotSymbol,
-  StageId
+  StageId,
+  SummonedUnitInfo
 } from '../types/game';
 
 type ActiveModal =
@@ -74,6 +86,7 @@ export class GameApp {
   private selectedStage: StageId = 'wasteland';
   private selectedDifficulty: Difficulty = 'normal';
   private activeModal: ActiveModal = 'hub';
+  private selectedBookClass: ClassId = 'warrior';
   private isSpinning = false;
   private spinningCols: [boolean, boolean, boolean] = [false, false, false];
   private landedCols: [boolean, boolean, boolean] = [false, false, false];
@@ -82,6 +95,15 @@ export class GameApp {
   private autoWaveTimer: number | null = null;
   private toastText = '';
   private toastTimer: number | null = null;
+  private summonBanner: {
+    name: string;
+    portrait: string;
+    rarityLabel: string;
+    rarityColor: string;
+    chancePct: number;
+    tier: number;
+  } | null = null;
+  private summonBannerTimer: number | null = null;
   private mountEl: HTMLElement | null = null;
 
   constructor(root: HTMLElement) {
@@ -198,6 +220,40 @@ export class GameApp {
     }, 2400);
   }
 
+  private triggerSummonPresentation(summoned: SummonedUnitInfo[], isJackpot = false): void {
+    if (!summoned || summoned.length === 0) return;
+    let bestHigh: SummonedUnitInfo | null = null;
+    for (const u of summoned) {
+      this.scene?.playSummonFx(u.x, u.y, u.tier);
+      if (u.tier >= 3 && (!bestHigh || u.tier > bestHigh.tier)) {
+        bestHigh = u;
+      }
+    }
+    if (bestHigh) {
+      const def = this.catalog.alliesById[bestHigh.defId] ?? this.catalog.allies[0];
+      const rarity = getRarityDisplay(bestHigh.grade, bestHigh.tier);
+      this.summonBanner = {
+        name: bestHigh.name,
+        portrait: def.assets.portrait,
+        rarityLabel: rarity.label.toUpperCase(),
+        rarityColor: rarity.cssColor,
+        chancePct: bestHigh.chancePct,
+        tier: bestHigh.tier
+      };
+      if (bestHigh.tier >= 5 || isJackpot) {
+        this.sound.playJackpot();
+      } else {
+        this.sound.playPromote();
+      }
+      if (this.summonBannerTimer !== null) window.clearTimeout(this.summonBannerTimer);
+      this.summonBannerTimer = window.setTimeout(() => {
+        this.summonBanner = null;
+        const el = this.root.querySelector('#summon-banner');
+        if (el) el.remove();
+      }, 3200);
+    }
+  }
+
   private startNewRunFromHub(): void {
     this.sound.unlock();
     this.sound.playUiClick();
@@ -222,7 +278,6 @@ export class GameApp {
     }
 
     const prevGrid = [...this.run.slotGrid];
-    const prevCount = this.run.units.length;
     const outcome = executeSpin(
       this.run,
       this.meta,
@@ -289,14 +344,19 @@ export class GameApp {
         if (outcome.isJackpot) {
           this.sound.playJackpot();
           this.scene?.playJackpotFx();
+          this.triggerSummonPresentation(outcome.summonedUnits, true);
           this.showToast('PRISM JACKPOT! 5-Star Prism Unit Summoned!');
         } else if (outcome.wins.length > 0) {
           this.sound.playPaylineWin(outcome.wins.length);
-          const added = this.run.units.slice(prevCount);
-          for (const u of added) {
-            this.scene?.playSummonFx(u.x, u.y, false);
-          }
-          if (outcome.autoRerolledByBell) {
+          this.triggerSummonPresentation(outcome.summonedUnits, false);
+          const best = outcome.summonedUnits.reduce<SummonedUnitInfo | null>(
+            (acc, cur) => (!acc || cur.tier > acc.tier ? cur : acc),
+            null
+          );
+          if (best && best.tier >= 3) {
+            const r = getRarityDisplay(best.grade, best.tier);
+            this.showToast(`${r.label.toUpperCase()} PULL: ${best.name} (${best.chancePct.toFixed(2)}%)`);
+          } else if (outcome.autoRerolledByBell) {
             this.showToast('Twisted Bell rerolled a miss into a win!');
           }
         } else if (outcome.autoRerolledByBell) {
@@ -334,13 +394,14 @@ export class GameApp {
       return;
     }
 
-    const prevCount = this.run.units.length;
     const res = nudgeColumn(
       this.run,
       col,
       dir,
       this.catalog,
-      Object.keys(IMPRINTS_BY_ID)
+      Object.keys(IMPRINTS_BY_ID),
+      Math.random,
+      this.meta
     );
     if (!res) return;
 
@@ -348,12 +409,11 @@ export class GameApp {
     if (res.isJackpot) {
       this.sound.playJackpot();
       this.scene?.playJackpotFx();
+      this.triggerSummonPresentation(res.summonedUnits, true);
       this.showToast('NUDGE JACKPOT! Prism Unit Summoned!');
     } else if (res.newWins.length > 0) {
       this.sound.playPaylineWin(res.newWins.length);
-      for (const u of this.run.units.slice(prevCount)) {
-        this.scene?.playSummonFx(u.x, u.y, false);
-      }
+      this.triggerSummonPresentation(res.summonedUnits, false);
     }
     this.render();
     this.scene?.syncFromBridge();
@@ -584,6 +644,10 @@ export class GameApp {
     const stageNum = STAGES.findIndex((s) => s.id === stage.id) + 1;
     const isFever = Boolean(run?.lastSpinWasJackpot);
     const isDangerWave = waveStatus.isBoss || waveStatus.isJudgment;
+    const liveOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
+    const luckCost = run ? getSlotLuckUpgradeCost(run) : 120;
+    const luckMaxed = (run?.slotLuckLv ?? 0) >= MAX_SLOT_LUCK_LV;
+    const selectedRarity = selectedDef ? getRarityDisplay(selectedDef.grade, selectedDef.tier) : null;
 
     this.root.innerHTML = `
       <div class="app-shell">
@@ -737,6 +801,14 @@ export class GameApp {
                   }
                 </button>
 
+                <div class="odds-strip ${run?.goldenLeverActive ? 'lever-hot' : ''}" title="Live Summon Rarity Odds: Common / Uncommon / Rare / Legendary / Prism">
+                  <span style="color:#e2e8f0;">C ${liveOdds ? liveOdds.common.toFixed(1) : '81.9'}%</span>
+                  <span style="color:#4ade80;">U ${liveOdds ? liveOdds.uncommon.toFixed(1) : '15.0'}%</span>
+                  <span style="color:#c084fc;">R ${liveOdds ? liveOdds.rare.toFixed(1) : '3.0'}%</span>
+                  <span style="color:#fbbf24;">L ${liveOdds ? liveOdds.legendary.toFixed(2) : '0.10'}%</span>
+                  <span style="color:#67e8f9;">P ${liveOdds ? liveOdds.prism.toFixed(2) : '0.02'}%</span>
+                </div>
+
                 <div class="core-meter" title="Spins until next Core Draft">
                   <span>CORE</span>
                   <div class="meter-bar" aria-hidden="true">
@@ -777,6 +849,15 @@ export class GameApp {
                   >
                     ABSORB:${run?.absorbMode ? 'ON' : 'OFF'}
                   </button>
+                  <button
+                    type="button"
+                    class="luck-btn"
+                    data-action="upgrade-luck"
+                    title="Upgrade Slot Machine Odds for higher Uncommon, Rare, Legendary and Prism summon rates"
+                    ${!run || run.phase !== 'prep' || luckMaxed || run.gold < luckCost ? 'disabled' : ''}
+                  >
+                    ${luckMaxed ? `ODDS MAX` : `ODDS+${run?.slotLuckLv ?? 0} (${luckCost}g)`}
+                  </button>
                 </div>
               </div>
             </section>
@@ -804,6 +885,19 @@ export class GameApp {
           <section class="right-stage-area" aria-label="2D Battlefield and Controls">
             <div class="battle-stage-row">
               <div class="parchment-bezel">
+                ${
+                  this.summonBanner
+                    ? `
+                  <div id="summon-banner" class="summon-banner" style="border-color:${this.summonBanner.rarityColor};">
+                    <img class="pixel-img" src="./${this.summonBanner.portrait}" alt="${this.summonBanner.name}" width="32" height="32" />
+                    <div class="summon-banner-copy">
+                      <div class="summon-banner-title" style="color:${this.summonBanner.rarityColor};">${this.summonBanner.name} (${this.summonBanner.rarityLabel})</div>
+                      <div class="summon-banner-sub">CHANCE: ${this.summonBanner.chancePct.toFixed(2)}%</div>
+                    </div>
+                  </div>
+                `
+                    : ''
+                }
                 <div class="battle-header">
                   <div class="wave-banner ${isDangerWave ? 'judgment' : ''}">
                     ${
@@ -884,7 +978,7 @@ export class GameApp {
                     <img class="pixel-img portrait-frame" src="./${selectedDef.assets.portrait}" alt="${selectedDef.name}" width="32" height="32" />
                     <div class="inspector-meta">
                       <div class="card-title">
-                        <span>${selectedDef.name} (${selectedDef.tier}* ${selectedDef.grade.toUpperCase()})</span>
+                        <span style="color:${selectedRarity?.cssColor ?? 'var(--gold-hi)'};">${selectedDef.name} (${selectedDef.tier}* ${(selectedRarity?.label ?? selectedDef.grade).toUpperCase()})</span>
                         <span>${selectedDef.faction ? FACTIONS[selectedDef.faction].name.toUpperCase() : 'WILDCARD'}</span>
                       </div>
                       <div class="inspector-stats">
@@ -1237,40 +1331,79 @@ export class GameApp {
 
     if (this.activeModal === 'book') {
       const classes: ClassId[] = ['warrior', 'archer', 'spearman', 'mage', 'cavalry', 'duelist', 'jester'];
+      const bookOdds = run ? computeSummonOdds(run, this.meta, 1) : null;
+      const selectedUnits = this.catalog.allies.filter((u) => u.class === this.selectedBookClass);
+
       return `
         <div class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Collection Book">
           <div class="modal-box book-modal">
             <div class="modal-header">
-              <h2 class="modal-title">COLLECTION &amp; PAYTABLE BOOK</h2>
+              <h2 class="modal-title">COLLECTION BOOK &amp; RARITY PAYTABLE</h2>
               <button type="button" data-action="close-modal">CLOSE</button>
             </div>
             <div class="book-pages">
               <div class="book-page">
-                <h3 class="book-heading">7 SUMMON CLASSES</h3>
+                <h3 class="book-heading">7 SLOTBOUND CLASSES</h3>
                 <div class="book-class-list">
                   ${classes
                     .map((cls) => {
                       const starter = this.catalog.allies.find((u) => u.class === cls && u.tier === 1) ?? this.catalog.allies[0];
+                      const clsCount = this.catalog.allies.filter((u) => u.class === cls).length;
+                      const isActive = this.selectedBookClass === cls;
                       return `
-                        <div class="book-row">
-                          <img class="pixel-img" src="${this.slotIcons[cls] ?? ''}" alt="${CLASS_NAMES[cls]}" width="28" height="28" />
-                          <img class="pixel-img" src="./${starter.assets.portrait}" alt="${starter.name}" width="28" height="28" />
-                          <div>
+                        <button type="button" class="book-class-btn ${isActive ? 'active' : ''}" data-action="select-book-class" data-cls="${cls}">
+                          <img class="pixel-img" src="${this.slotIcons[cls] ?? ''}" alt="${CLASS_NAMES[cls]}" width="26" height="26" />
+                          <img class="pixel-img" src="./${starter.assets.portrait}" alt="${starter.name}" width="26" height="26" />
+                          <div style="min-width:0; flex:1;">
                             <strong>${CLASS_NAMES[cls]}</strong>
-                            <div class="book-sub">${starter.role.toUpperCase()} | ${starter.attack_type.toUpperCase()}</div>
+                            <div class="book-sub">${starter.role.toUpperCase()} | ${clsCount} UNITS</div>
                           </div>
-                        </div>
+                        </button>
                       `;
                     })
                     .join('')}
                 </div>
+                <div class="book-odds-box">
+                  <div style="font-family:var(--font-pixel); font-size:8px; color:var(--gold-hi); margin-bottom:4px;">LIVE SUMMON RATES${run ? ` (ODDS LV ${run.slotLuckLv})` : ''}</div>
+                  <div><span style="color:#e2e8f0;">Common (T1): ${bookOdds ? bookOdds.common.toFixed(1) : '81.9'}%</span> | <span style="color:#4ade80;">Uncommon (T2): ${bookOdds ? bookOdds.uncommon.toFixed(1) : '15.0'}%</span></div>
+                  <div><span style="color:#c084fc;">Rare (T3): ${bookOdds ? bookOdds.rare.toFixed(1) : '3.0'}%</span> | <span style="color:#fbbf24;">Legendary (T4): ${bookOdds ? bookOdds.legendary.toFixed(2) : '0.10'}%</span></div>
+                  <div><span style="color:#67e8f9;">Prism (T5): ${bookOdds ? bookOdds.prism.toFixed(2) : '0.02'}% (Guaranteed on 9-cell Jackpot!)</span></div>
+                </div>
               </div>
               <div class="book-page">
-                <h3 class="book-heading">SLOTBOUND RULES</h3>
-                <p class="book-copy">Match any 3 across 8 paylines (Jester = Wildcard) to summon Tier 1 units. 3x Jester grants Essence &amp; Gold. 9-cell match triggers <strong>PRISM JACKPOT</strong> (5-Star Prism Unit)!</p>
-                <p class="book-copy">Drag duplicates together or tap <strong>ABSORB ALL</strong> to level carries and trigger Tier Promotions &amp; Awakenings (LV 30 / 60 / 100).</p>
-                <h3 class="book-heading">WAVE CHECKPOINTS</h3>
-                <p class="book-copy">Judgment Horde: Waves 5, 15, 25.<br/>Stage Boss: Waves 10, 20, 30.<br/>Leaking or timing out on checkpoints ends the run immediately!</p>
+                <h3 class="book-heading">${CLASS_NAMES[this.selectedBookClass].toUpperCase()} TREE (5 RARITIES)</h3>
+                <div class="book-roster-scroll">
+                  ${RARITY_TIER_ORDER.map((tier) => {
+                    const tierInfo = RARITY_BY_TIER[tier];
+                    const tierUnits = selectedUnits.filter((u) => u.tier === tier);
+                    if (tierUnits.length === 0) return '';
+                    return `
+                      <div class="book-tier-group">
+                        <div class="book-tier-header" style="color:${tierInfo.cssColor};">
+                          ${tierInfo.label.toUpperCase()} (TIER ${tier}* | ${tierUnits.length})
+                        </div>
+                        <div class="book-unit-grid">
+                          ${tierUnits
+                            .map(
+                              (u) => `
+                            <div class="book-unit-card" style="border-color:${tierInfo.borderCss};">
+                              <img class="pixel-img" src="./${u.assets.portrait}" alt="${u.name}" width="26" height="26" />
+                              <div style="min-width:0;">
+                                <div class="book-unit-name" style="color:${tierInfo.cssColor};">${u.name}</div>
+                                <div class="book-unit-meta">${u.faction ? FACTIONS[u.faction].name : 'Wildcard'} | HP ${u.base_stats.hp} | ATK ${u.base_stats.atk}</div>
+                              </div>
+                            </div>
+                          `
+                            )
+                            .join('')}
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+                <p class="book-copy" style="margin-top:8px; margin-bottom:0;">
+                  Match 3 across 8 paylines (Jester = Wildcard) to roll from Common to Prism. Drag units onto carries or tap <strong>ABSORB ALL</strong> to promote &amp; unlock Awakenings (LV 30/60/100). Judgment Waves: 5/15/25. Bosses: 10/20/30.
+                </p>
               </div>
             </div>
           </div>
@@ -1373,6 +1506,25 @@ export class GameApp {
           case 'open-book':
             this.openModal('book');
             break;
+          case 'select-book-class':
+            if (btn.dataset.cls) {
+              this.sound.playUiClick();
+              this.selectedBookClass = btn.dataset.cls as ClassId;
+              this.render();
+            }
+            break;
+          case 'upgrade-luck':
+            if (this.run) {
+              const res = upgradeSlotLuck(this.run);
+              if (res.ok) {
+                this.sound.playPromote();
+              } else {
+                this.sound.playUiClick();
+              }
+              this.showToast(res.message);
+              this.render();
+            }
+            break;
           case 'open-synergy':
             this.openModal('synergy');
             break;
@@ -1415,6 +1567,9 @@ export class GameApp {
               const r = useInventoryItem(this.run, idx, this.meta, this.catalog);
               this.sound.playAbsorb();
               this.showToast(r.message);
+              if (r.summoned) {
+                this.triggerSummonPresentation([r.summoned], r.summoned.tier >= 5);
+              }
               this.render();
               this.scene?.syncFromBridge();
             }

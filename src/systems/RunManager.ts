@@ -10,10 +10,16 @@ import {
   RosterCatalog,
   RunState,
   SlotSymbol,
-  StageId
+  StageId,
+  SummonedUnitInfo
 } from '../types/game';
 import { applyPromotion, refreshArmyStats } from './ArmySystem';
-import { applyCoreImmediateEffects, createUnitInstance } from './SlotEngine';
+import {
+  applyCoreImmediateEffects,
+  createUnitInstance,
+  getSlotLuckUpgradeCost,
+  MAX_SLOT_LUCK_LV
+} from './SlotEngine';
 
 export function buildShopOffers(rng: () => number = Math.random): ActiveShopOffer[] {
   const shuffled = [...SHOP_ITEMS].sort(() => rng() - 0.5);
@@ -48,10 +54,10 @@ export function createNewRun(
     IMPRINTS.map((i) => i.id),
     rng
   );
-  starterWarrior.x = 195;
-  starterWarrior.homeX = 195;
-  starterWarrior.y = 172;
-  starterWarrior.homeY = 172;
+  starterWarrior.x = 196;
+  starterWarrior.homeX = 196;
+  starterWarrior.y = 214;
+  starterWarrior.homeY = 214;
 
   const starterArcher = createUnitInstance(
     pickStarterDef('archer', catalog).id,
@@ -60,10 +66,10 @@ export function createNewRun(
     IMPRINTS.map((i) => i.id),
     rng
   );
-  starterArcher.x = 74;
-  starterArcher.homeX = 74;
-  starterArcher.y = 172;
-  starterArcher.homeY = 172;
+  starterArcher.x = 82;
+  starterArcher.homeX = 82;
+  starterArcher.y = 226;
+  starterArcher.homeY = 226;
 
   const initialGrid: SlotSymbol[] = [
     'warrior',
@@ -97,6 +103,8 @@ export function createNewRun(
     usedGoldenCrestNudgeThisWave: false,
     bannedSymbol: null,
     whetstoneActive: false,
+    slotLuckLv: 0,
+    goldenLeverActive: false,
     slotGrid: initialGrid,
     lastWins: [],
     lastSpinWasJackpot: false,
@@ -165,13 +173,27 @@ export function rerollShop(run: RunState, rng: () => number = Math.random): bool
   return true;
 }
 
+export function upgradeSlotLuck(run: RunState): { ok: boolean; message: string } {
+  if (run.phase !== 'prep') return { ok: false, message: 'Upgrade Slot Luck in Prep Phase.' };
+  if (run.slotLuckLv >= MAX_SLOT_LUCK_LV) {
+    return { ok: false, message: 'Slot Luck already maxed!' };
+  }
+  const cost = getSlotLuckUpgradeCost(run);
+  if (run.gold < cost) {
+    return { ok: false, message: `Need ${cost} Gold to upgrade Slot Luck.` };
+  }
+  run.gold -= cost;
+  run.slotLuckLv += 1;
+  return { ok: true, message: `Slot Luck upgraded to LV ${run.slotLuckLv}!` };
+}
+
 export function useInventoryItem(
   run: RunState,
   itemIndex: number,
   meta: MetaSaveV1,
   catalog: RosterCatalog,
   rng: () => number = Math.random
-): { ok: boolean; message: string } {
+): { ok: boolean; message: string; summoned?: SummonedUnitInfo } {
   if (run.phase !== 'prep') return { ok: false, message: 'Use items during Prep Phase.' };
   const itemId = run.items[itemIndex];
   if (!itemId) return { ok: false, message: 'No item in slot.' };
@@ -187,6 +209,7 @@ export function useInventoryItem(
     'duelist'
   ];
   const imprintIds = IMPRINTS.map((i) => i.id);
+  let summoned: SummonedUnitInfo | undefined;
 
   switch (itemId) {
     case 'free_spin_token':
@@ -195,12 +218,16 @@ export function useInventoryItem(
     case 'nudge_kit':
       run.nudgesLeft += 2;
       break;
+    case 'golden_lever':
+      run.goldenLeverActive = true;
+      break;
     case 'fate_stone_basic': {
       const cls = classes[Math.floor(rng() * classes.length)];
       const def = pickUnitByClassAndTier(cls, 2, catalog, rng);
       const u = createUnitInstance(def.id, catalog, run.units.length, imprintIds, rng);
       run.units.push(u);
       run.selectedUnitUid = u.uid;
+      summoned = { uid: u.uid, defId: def.id, name: def.name, classId: def.class, grade: def.grade, tier: def.tier, chancePct: 100, x: u.x, y: u.y };
       break;
     }
     case 'fate_stone_rare': {
@@ -212,6 +239,16 @@ export function useInventoryItem(
       }
       run.units.push(u);
       run.selectedUnitUid = u.uid;
+      summoned = { uid: u.uid, defId: def.id, name: def.name, classId: def.class, grade: def.grade, tier: def.tier, chancePct: 100, x: u.x, y: u.y };
+      break;
+    }
+    case 'fate_stone_legendary': {
+      const cls = classes[Math.floor(rng() * classes.length)];
+      const def = pickUnitByClassAndTier(cls, 4, catalog, rng);
+      const u = createUnitInstance(def.id, catalog, run.units.length, imprintIds, rng);
+      run.units.push(u);
+      run.selectedUnitUid = u.uid;
+      summoned = { uid: u.uid, defId: def.id, name: def.name, classId: def.class, grade: def.grade, tier: def.tier, chancePct: 100, x: u.x, y: u.y };
       break;
     }
     case 'fate_stone_prism': {
@@ -220,6 +257,7 @@ export function useInventoryItem(
       const u = createUnitInstance(def.id, catalog, run.units.length, imprintIds, rng);
       run.units.push(u);
       run.selectedUnitUid = u.uid;
+      summoned = { uid: u.uid, defId: def.id, name: def.name, classId: def.class, grade: def.grade, tier: def.tier, chancePct: 100, x: u.x, y: u.y };
       break;
     }
     case 'absorb_elixir': {
@@ -243,7 +281,7 @@ export function useInventoryItem(
 
   run.items.splice(itemIndex, 1);
   refreshArmyStats(run, meta, catalog, true);
-  return { ok: true, message: `Used ${item.name}!` };
+  return { ok: true, message: `Used ${item.name}!`, summoned };
 }
 
 export function selectCoreChoice(run: RunState, coreId: string, meta: MetaSaveV1, catalog: RosterCatalog): void {

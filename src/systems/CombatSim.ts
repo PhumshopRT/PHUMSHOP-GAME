@@ -1,3 +1,9 @@
+import {
+  BOSS_LANE_Y,
+  ENEMY_SPAWN_X,
+  WALK_MAX_Y,
+  WALK_MIN_Y
+} from '../data/arenaBounds';
 import { STAGES_BY_ID } from '../data/stages';
 import {
   CombatEvent,
@@ -171,14 +177,16 @@ export function stepCombatSim(
   // Spawn queued enemies from right side
   while (runtime.spawnQueue.length > 0 && runtime.spawnQueue[0].delay <= runtime.elapsed) {
     const next = runtime.spawnQueue.shift()!;
-    const laneY = next.def.is_boss ? 178 : 112 + Math.round(rng() * 136);
+    const laneY = next.def.is_boss
+      ? BOSS_LANE_Y
+      : WALK_MIN_Y + Math.round(rng() * (WALK_MAX_Y - WALK_MIN_Y));
     runtime.enemies.push({
       uid: nextEnemyUid(),
       defId: next.def.id,
       name: next.def.name,
       archetype: next.def.archetype,
       isBoss: next.def.is_boss,
-      x: 446,
+      x: ENEMY_SPAWN_X,
       y: laneY,
       hp: next.def.base_stats.hp,
       maxHp: next.def.base_stats.hp,
@@ -269,7 +277,7 @@ export function stepCombatSim(
       const dy = nearest.y - unit.y;
       const len = Math.max(1, Math.hypot(dx, dy));
       unit.x = Math.min(410, unit.x + (dx / len) * stats.moveSpeed * dt);
-      unit.y = Math.max(96, Math.min(256, unit.y + (dy / len) * stats.moveSpeed * 0.65 * dt));
+      unit.y = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, unit.y + (dy / len) * stats.moveSpeed * 0.65 * dt));
       if (unit.animTimer === 0) unit.animState = 'walk';
     } else if (unit.attackCooldown <= 0) {
       unit.attackCooldown = 1 / Math.max(0.25, stats.atkSpeed);
@@ -533,7 +541,10 @@ export function stepCombatSim(
       enemy.x -= enemy.moveSpeed * spdMult * dt;
       if (targetAlly && enemy.x > targetAlly.x) {
         const dy = targetAlly.y - enemy.y;
-        enemy.y += Math.sign(dy) * Math.min(Math.abs(dy), enemy.moveSpeed * 0.35 * dt);
+        enemy.y = Math.max(
+          WALK_MIN_Y,
+          Math.min(WALK_MAX_Y, enemy.y + Math.sign(dy) * Math.min(Math.abs(dy), enemy.moveSpeed * 0.35 * dt))
+        );
       }
       if (enemy.animTimer === 0) enemy.animState = 'walk';
     }
@@ -555,7 +566,7 @@ export function stepCombatSim(
         runtime.failReason = runtime.isBossWave
           ? 'Boss breached your gate! Immediate Game Over.'
           : 'Judgment Wave failed! Immediate Game Over.';
-        events.push({ type: 'judgment_fail', x: 24, y: 170, isBoss: true });
+        events.push({ type: 'judgment_fail', x: 24, y: BOSS_LANE_Y, isBoss: true });
         return events;
       } else {
         run.lives = Math.max(0, run.lives - 1);
@@ -587,7 +598,7 @@ export function stepCombatSim(
       runtime.failReason = runtime.isBossWave
         ? 'Time expired on Boss Wave! Immediate Game Over.'
         : 'Time expired on Judgment Wave! Immediate Game Over.';
-      events.push({ type: 'judgment_fail', x: 24, y: 170, isBoss: true });
+      events.push({ type: 'judgment_fail', x: 24, y: BOSS_LANE_Y, isBoss: true });
       return events;
     }
     const leakPenalty = Math.max(1, Math.min(run.lives, runtime.enemies.length));
@@ -598,7 +609,7 @@ export function stepCombatSim(
     runtime.won = run.lives > 0;
     runtime.failReason = run.lives <= 0 ? 'Wave timer expired! All Lives lost.' : null;
     if (!runtime.won) {
-      events.push({ type: 'leak', x: 24, y: 170, fxKey: 'heart-lost' });
+      events.push({ type: 'leak', x: 24, y: BOSS_LANE_Y, fxKey: 'heart-lost' });
     }
     return events;
   }
@@ -607,7 +618,7 @@ export function stepCombatSim(
   if (runtime.enemies.length === 0 && runtime.spawnQueue.length === 0 && !runtime.finished) {
     runtime.finished = true;
     runtime.won = true;
-    events.push({ type: 'wave_clear', x: 230, y: 150, fxKey: 'level-up' });
+    events.push({ type: 'wave_clear', x: 230, y: BOSS_LANE_Y, fxKey: 'level-up' });
   }
 
   return events;

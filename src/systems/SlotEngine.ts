@@ -1,3 +1,9 @@
+import {
+  ALLY_MAX_X,
+  ALLY_MIN_X,
+  WALK_MAX_Y,
+  WALK_MIN_Y
+} from '../data/arenaBounds';
 import { CORES, CORES_BY_ID } from '../data/cores';
 import { pickStarterDef, pickUnitByClassAndTier } from '../data/fallbackRoster';
 import {
@@ -9,8 +15,85 @@ import {
   RunState,
   SlotSymbol,
   SpinOutcome,
+  SummonedUnitInfo,
+  SummonOdds,
   UnitInstance
 } from '../types/game';
+
+export const MAX_SLOT_LUCK_LV = 8;
+
+export function getSlotLuckUpgradeCost(run: RunState): number {
+  return 120 + (run.slotLuckLv ?? 0) * 90;
+}
+
+export function computeSummonOdds(
+  run: RunState,
+  meta: MetaSaveV1,
+  multiLineCount = 1
+): SummonOdds {
+  const luck = Math.max(0, run.slotLuckLv ?? 0);
+  const waveTier = Math.floor(Math.max(0, run.wave - 1) / 5);
+  const blessing = meta.upgrades?.['prism_blessing'] ?? 0;
+
+  let uncommon = 15.0 + luck * 3.2 + waveTier * 1.5;
+  let rare = 3.0 + luck * 1.6 + waveTier * 0.6 + blessing * 0.35;
+  let legendary = 0.1 + luck * 0.35 + waveTier * 0.1 + blessing * 0.15;
+  let prism = 0.02 + luck * 0.08 + waveTier * 0.02 + blessing * 0.05;
+
+  const magnetMult = run.cores.includes('prism_magnet') ? 1.6 : 1.0;
+  const horseshoeMult = run.cores.includes('lucky_horseshoe') ? 1.35 : 1.0;
+  const multiMult = multiLineCount >= 3 ? 2.2 : multiLineCount === 2 ? 1.5 : 1.0;
+  const leverMult = run.goldenLeverActive ? 2.5 : 1.0;
+  const highMult = magnetMult * horseshoeMult * multiMult * leverMult;
+
+  uncommon *= horseshoeMult * (multiLineCount >= 2 ? 1.25 : 1.0);
+  rare *= highMult;
+  legendary *= highMult;
+  prism *= highMult;
+
+  const nonCommon = uncommon + rare + legendary + prism;
+  if (nonCommon > 80) {
+    const scale = 80 / nonCommon;
+    uncommon *= scale;
+    rare *= scale;
+    legendary *= scale;
+    prism *= scale;
+  }
+
+  const rUncommon = Math.round(uncommon * 100) / 100;
+  const rRare = Math.round(rare * 100) / 100;
+  const rLegendary = Math.round(legendary * 100) / 100;
+  const rPrism = Math.round(prism * 100) / 100;
+  const rCommon = Math.max(
+    0,
+    Math.round((100 - (rUncommon + rRare + rLegendary + rPrism)) * 100) / 100
+  );
+
+  return {
+    common: rCommon,
+    uncommon: rUncommon,
+    rare: rRare,
+    legendary: rLegendary,
+    prism: rPrism
+  };
+}
+
+export function rollSummonTier(
+  odds: SummonOdds,
+  rng: () => number = Math.random
+): { tier: 1 | 2 | 3 | 4 | 5; chancePct: number } {
+  const r = rng() * 100;
+  const tPrism = odds.prism;
+  const tLeg = tPrism + odds.legendary;
+  const tRare = tLeg + odds.rare;
+  const tUnc = tRare + odds.uncommon;
+
+  if (r < tPrism) return { tier: 5, chancePct: odds.prism };
+  if (r < tLeg) return { tier: 4, chancePct: odds.legendary };
+  if (r < tRare) return { tier: 3, chancePct: odds.rare };
+  if (r < tUnc) return { tier: 2, chancePct: odds.uncommon };
+  return { tier: 1, chancePct: odds.common };
+}
 
 export const PAYLINES: ReadonlyArray<[number, number, number]> = [
   [0, 1, 2],
@@ -159,9 +242,9 @@ export function createUnitInstance(
   const isFrontline =
     def.role === 'tank' || def.role === 'charger' || def.role === 'reach' || def.role === 'assassin';
   const baseX = isFrontline ? 175 + col * 24 : 58 + col * 24;
-  const baseY = 122 + row * 48 + Math.round((rng() - 0.5) * 10);
-  const clampedX = Math.max(38, Math.min(278, baseX));
-  const clampedY = Math.max(96, Math.min(252, baseY));
+  const baseY = 178 + row * 38 + Math.round((rng() - 0.5) * 10);
+  const clampedX = Math.max(ALLY_MIN_X, Math.min(ALLY_MAX_X, baseX));
+  const clampedY = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, baseY));
 
   const imprints: string[] = [];
   if (def.tier >= 2 && imprintPool.length > 0 && rng() < 0.45) {
@@ -247,30 +330,31 @@ export function executeSpin(
 
   const jackpotSymbol = checkFullJackpot(grid);
   const isJackpot = jackpotSymbol !== null;
+  const odds = computeSummonOdds(run, meta, wins.length);
 
-  const spawnedDefs: string[] = [];
+  const pendingSpawns: Array<{ defId: string; chancePct: number }> = [];
   let bonusGold = 0;
   let bonusEssence = 0;
 
   if (isJackpot && jackpotSymbol) {
     const prismDef = pickUnitByClassAndTier(jackpotSymbol, 5, catalog, rng);
-    spawnedDefs.push(prismDef.id);
+    pendingSpawns.push({ defId: prismDef.id, chancePct: odds.prism });
     for (let i = 0; i < 3; i++) {
       const bonus = pickStarterDef(jackpotSymbol, catalog);
-      spawnedDefs.push(bonus.id);
+      pendingSpawns.push({ defId: bonus.id, chancePct: odds.common });
     }
     bonusGold += 120;
     bonusEssence += 6;
   } else {
     for (const win of wins) {
+      const rolled = rollSummonTier(odds, rng);
       if (win.isTripleJoker) {
-        const jesterTier: 1 | 2 | 3 = rng() < 0.25 ? 3 : 2;
+        const jesterTier = (rolled.tier < 2 ? 2 : rolled.tier) as 1 | 2 | 3 | 4 | 5;
         const jDef = pickUnitByClassAndTier('jester', jesterTier, catalog, rng);
-        spawnedDefs.push(jDef.id);
+        pendingSpawns.push({ defId: jDef.id, chancePct: rolled.tier < 2 ? odds.uncommon : rolled.chancePct });
       } else {
-        const rollTier: 1 | 2 = rng() < 0.14 ? 2 : 1;
-        const uDef = pickUnitByClassAndTier(win.symbol, rollTier, catalog, rng);
-        spawnedDefs.push(uDef.id);
+        const uDef = pickUnitByClassAndTier(win.symbol, rolled.tier, catalog, rng);
+        pendingSpawns.push({ defId: uDef.id, chancePct: rolled.chancePct });
       }
     }
     if (wins.length >= 2 && run.cores.includes('double_ledger')) {
@@ -282,14 +366,31 @@ export function executeSpin(
       run.spinsThisWave % 3 === 0
     ) {
       const extraCls: ClassId = wins[0].symbol;
-      spawnedDefs.push(pickStarterDef(extraCls, catalog).id);
+      pendingSpawns.push({ defId: pickStarterDef(extraCls, catalog).id, chancePct: odds.common });
     }
   }
 
-  for (const defId of spawnedDefs) {
-    const unit = createUnitInstance(defId, catalog, run.units.length, imprintIds, rng);
+  run.goldenLeverActive = false;
+
+  const spawnedDefs: string[] = [];
+  const summonedUnits: SummonedUnitInfo[] = [];
+  for (const item of pendingSpawns) {
+    const unit = createUnitInstance(item.defId, catalog, run.units.length, imprintIds, rng);
+    const def = catalog.alliesById[unit.defId] ?? catalog.allies[0];
     run.units.push(unit);
     run.selectedUnitUid = unit.uid;
+    spawnedDefs.push(unit.defId);
+    summonedUnits.push({
+      uid: unit.uid,
+      defId: unit.defId,
+      name: def.name,
+      classId: def.class,
+      grade: def.grade,
+      tier: def.tier,
+      chancePct: item.chancePct,
+      x: unit.x,
+      y: unit.y
+    });
   }
 
   run.gold += bonusGold;
@@ -313,6 +414,7 @@ export function executeSpin(
     jackpotSymbol,
     autoRerolledByBell,
     spawnedUnitDefs: spawnedDefs,
+    summonedUnits,
     bonusGold,
     bonusEssence,
     triggeredCoreDraft
@@ -325,8 +427,14 @@ export function nudgeColumn(
   direction: -1 | 1,
   catalog: RosterCatalog,
   imprintIds: string[],
-  rng: () => number = Math.random
-): { newWins: PaylineWin[]; isJackpot: boolean; spawnedUnitDefs: string[] } | null {
+  rng: () => number = Math.random,
+  meta: MetaSaveV1 = { upgrades: {} } as MetaSaveV1
+): {
+  newWins: PaylineWin[];
+  isJackpot: boolean;
+  spawnedUnitDefs: string[];
+  summonedUnits: SummonedUnitInfo[];
+} | null {
   if (run.phase !== 'prep') return null;
   if (run.nudgesLeft <= 0) return null;
   if (run.units.length > run.commandLimit) return null;
@@ -356,33 +464,55 @@ export function nudgeColumn(
   const newWins = allWins.filter((w) => !prevLineSet.has(w.lineIndex));
   const jackpotSym = checkFullJackpot(nextGrid);
   const newJackpot = jackpotSym !== null && !wasJackpot;
+  const odds = computeSummonOdds(run, meta, Math.max(1, allWins.length));
 
-  const spawnedDefs: string[] = [];
+  const pendingSpawns: Array<{ defId: string; chancePct: number }> = [];
   if (newJackpot && jackpotSym) {
     const prismDef = pickUnitByClassAndTier(jackpotSym, 5, catalog, rng);
-    spawnedDefs.push(prismDef.id);
+    pendingSpawns.push({ defId: prismDef.id, chancePct: odds.prism });
     run.gold += 120;
     run.essence += 6;
     run.lastSpinWasJackpot = true;
   } else {
     for (const win of newWins) {
-      const def = win.isTripleJoker
-        ? pickUnitByClassAndTier('jester', 2, catalog, rng)
-        : pickStarterDef(win.symbol, catalog);
-      spawnedDefs.push(def.id);
+      const rolled = rollSummonTier(odds, rng);
+      if (win.isTripleJoker) {
+        const jTier = (rolled.tier < 2 ? 2 : rolled.tier) as 1 | 2 | 3 | 4 | 5;
+        const def = pickUnitByClassAndTier('jester', jTier, catalog, rng);
+        pendingSpawns.push({ defId: def.id, chancePct: rolled.tier < 2 ? odds.uncommon : rolled.chancePct });
+      } else {
+        const def = pickUnitByClassAndTier(win.symbol, rolled.tier, catalog, rng);
+        pendingSpawns.push({ defId: def.id, chancePct: rolled.chancePct });
+      }
     }
   }
 
-  for (const defId of spawnedDefs) {
-    const unit = createUnitInstance(defId, catalog, run.units.length, imprintIds, rng);
+  const spawnedDefs: string[] = [];
+  const summonedUnits: SummonedUnitInfo[] = [];
+  for (const item of pendingSpawns) {
+    const unit = createUnitInstance(item.defId, catalog, run.units.length, imprintIds, rng);
+    const def = catalog.alliesById[unit.defId] ?? catalog.allies[0];
     run.units.push(unit);
     run.selectedUnitUid = unit.uid;
+    spawnedDefs.push(unit.defId);
+    summonedUnits.push({
+      uid: unit.uid,
+      defId: unit.defId,
+      name: def.name,
+      classId: def.class,
+      grade: def.grade,
+      tier: def.tier,
+      chancePct: item.chancePct,
+      x: unit.x,
+      y: unit.y
+    });
   }
 
   run.lastWins = allWins;
   return {
     newWins,
     isJackpot: newJackpot,
-    spawnedUnitDefs: spawnedDefs
+    spawnedUnitDefs: spawnedDefs,
+    summonedUnits
   };
 }

@@ -241,6 +241,26 @@ export interface PaylineWin {
   isTripleJoker: boolean;
 }
 
+export interface SummonOdds {
+  common: number;
+  uncommon: number;
+  rare: number;
+  legendary: number;
+  prism: number;
+}
+
+export interface SummonedUnitInfo {
+  uid: string;
+  defId: string;
+  name: string;
+  classId: ClassId;
+  grade: GradeId;
+  tier: 1 | 2 | 3 | 4 | 5;
+  chancePct: number;
+  x: number;
+  y: number;
+}
+
 export interface SpinOutcome {
   grid: SlotSymbol[];
   wins: PaylineWin[];
@@ -248,6 +268,7 @@ export interface SpinOutcome {
   jackpotSymbol: SlotSymbol | null;
   autoRerolledByBell: boolean;
   spawnedUnitDefs: string[];
+  summonedUnits: SummonedUnitInfo[];
   bonusGold: number;
   bonusEssence: number;
   triggeredCoreDraft: boolean;
@@ -327,6 +348,8 @@ export interface RunState {
   usedGoldenCrestNudgeThisWave: boolean;
   bannedSymbol: SlotSymbol | null;
   whetstoneActive: boolean;
+  slotLuckLv: number;
+  goldenLeverActive: boolean;
   slotGrid: SlotSymbol[];
   lastWins: PaylineWin[];
   lastSpinWasJackpot: boolean;

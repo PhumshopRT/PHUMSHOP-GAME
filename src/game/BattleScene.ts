@@ -1,5 +1,17 @@
 import Phaser from 'phaser';
 import { SoundEngine } from '../audio/SoundEngine';
+import {
+  ALLY_MAX_X,
+  ALLY_MIN_X,
+  ARENA_H,
+  ARENA_HORIZON_Y,
+  ARENA_W,
+  BOSS_LANE_Y,
+  PREP_ZONE,
+  WALK_MAX_Y,
+  WALK_MIN_Y
+} from '../data/arenaBounds';
+import { getRarityDisplay } from '../data/rarities';
 import { STAGES_BY_ID } from '../data/stages';
 import { stepCombatSim, WaveRuntime } from '../systems/CombatSim';
 import {
@@ -32,6 +44,7 @@ export interface BattleBridge {
 
 interface UnitView {
   uid: string;
+  baseScale: number;
   aura: Phaser.GameObjects.Ellipse;
   sprite: Phaser.GameObjects.Sprite;
   shadow: Phaser.GameObjects.Ellipse;
@@ -45,17 +58,9 @@ interface UnitView {
   lastSkillSeq: number;
 }
 
-const RARITY_GLOW_HEX: Record<string, number> = {
-  normal: 0x090a14,
-  advanced: 0x60a5fa,
-  rare: 0xa855f7,
-  legendary: 0xfbbf24,
-  prism: 0x22d3ee,
-  special: 0xec4899
-};
-
 interface EnemyView {
   uid: string;
+  baseScale: number;
   sprite: Phaser.GameObjects.Sprite;
   shadow: Phaser.GameObjects.Ellipse;
   hpBg: Phaser.GameObjects.Rectangle;
@@ -63,14 +68,6 @@ interface EnemyView {
   currentAnim: string;
   lastAttackSeq: number;
 }
-
-const TIER_COLORS: Record<number, string> = {
-  1: '#e2e8f0',
-  2: '#60a5fa',
-  3: '#c084fc',
-  4: '#fbbf24',
-  5: '#67e8f9'
-};
 
 export class BattleScene extends Phaser.Scene {
   private bridge!: BattleBridge;
@@ -237,10 +234,60 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
-  public playSummonFx(x: number, y: number, isPrism = false): void {
+  private getUnitBaseScale(tier: number, isBoss = false, archetype = ''): number {
+    if (isBoss) return 1.12;
+    if (archetype === 'brute' || archetype === 'elite') return 1.28;
+    if (tier >= 5) return 1.4;
+    if (tier === 4) return 1.34;
+    if (tier === 3) return 1.28;
+    return 1.24;
+  }
+
+  public playSummonFx(x: number, y: number, tier: 1 | 2 | 3 | 4 | 5 = 1): void {
     if (!this.fx) return;
-    this.fx.playFx(isPrism ? 'level-up' : 'collect-burst', x, y, { scale: isPrism ? 0.56 : 0.48 });
-    this.feel.triggerTier(this, isPrism ? 'large' : 'small');
+    const fxKey = tier >= 3 ? 'level-up' : 'collect-burst';
+    const fxScale = tier >= 5 ? 0.68 : tier === 4 ? 0.62 : tier === 3 ? 0.56 : 0.48;
+    this.fx.playFx(fxKey, x, y, { scale: fxScale });
+    this.feel.triggerTier(this, tier >= 4 ? 'large' : tier === 3 ? 'medium' : 'small');
+
+    if (tier >= 2) {
+      const col =
+        tier >= 5 ? 0x22d3ee : tier === 4 ? 0xfbbf24 : tier === 3 ? 0xa855f7 : 0x4ade80;
+      const ring = this.add.ellipse(x, y + 1, 18, 7).setStrokeStyle(2, col, 0.95).setDepth(96);
+      this.tweens.add({
+        targets: ring,
+        scaleX: tier >= 4 ? 2.8 : 2.1,
+        scaleY: tier >= 4 ? 2.6 : 2.0,
+        alpha: 0,
+        duration: 420,
+        ease: 'Quad.easeOut',
+        onComplete: () => ring.destroy()
+      });
+
+      if (tier >= 3) {
+        const beamW = tier >= 5 ? 30 : tier === 4 ? 24 : 18;
+        const beamOuter = this.add
+          .rectangle(x, y - 84, beamW, 196, col, 0.52)
+          .setDepth(97);
+        const beamCore = this.add
+          .rectangle(x, y - 84, Math.max(6, Math.round(beamW * 0.4)), 196, 0xffffff, 0.72)
+          .setDepth(98);
+        this.tweens.add({
+          targets: [beamOuter, beamCore],
+          scaleX: 1.7,
+          alpha: 0,
+          duration: tier >= 4 ? 680 : 520,
+          ease: 'Cubic.easeOut',
+          onComplete: () => {
+            beamOuter.destroy();
+            beamCore.destroy();
+          }
+        });
+        if (tier >= 4) {
+          this.feel.flashCamera(this, col, 130);
+        }
+      }
+    }
   }
 
   public playAbsorbFx(x: number, y: number): void {
@@ -262,10 +309,9 @@ export class BattleScene extends Phaser.Scene {
 
   public playJackpotFx(): void {
     if (!this.fx) return;
-    this.fx.playFx('level-up', 165, 165, { scale: 0.72 });
-    this.fx.playFx('frost-nova', 165, 175, { scale: 0.55 });
-    this.feel.triggerTier(this, 'large');
-    this.feel.flashCamera(this, 0xfef08a, 140);
+    this.playSummonFx(168, BOSS_LANE_Y, 5);
+    this.fx.playFx('frost-nova', 168, BOSS_LANE_Y, { scale: 0.58 });
+    this.feel.flashCamera(this, 0xfef08a, 160);
   }
 
   public syncFromBridge(): void {
@@ -351,8 +397,8 @@ export class BattleScene extends Phaser.Scene {
       this.mapImage = null;
     }
 
-    const W = 460;
-    const H = 296;
+    const W = ARENA_W;
+    const H = ARENA_H;
 
     // Auto-use Codex ChatGPT-generated map image if present in public/assets/maps/<stageId>.png
     const mapKey = `map_${stageId}`;
@@ -361,7 +407,7 @@ export class BattleScene extends Phaser.Scene {
       return;
     }
 
-    const horizonY = 96;
+    const horizonY = ARENA_HORIZON_Y;
 
     // Sky gradient bands
     g.fillStyle(Phaser.Display.Color.HexStringToColor(p.skyTop).color);
@@ -428,7 +474,7 @@ export class BattleScene extends Phaser.Scene {
     g.fillStyle(gAcc, 0.42);
     for (let i = 0; i < 16; i++) {
       const tx = 44 + ((i * 73) % 390);
-      const ty = 114 + ((i * 47) % 162);
+      const ty = horizonY + 14 + ((i * 47) % 126);
       g.fillRect(tx, ty, 6, 2);
       g.fillRect(tx + 2, ty - 2, 2, 2);
     }
@@ -453,9 +499,9 @@ export class BattleScene extends Phaser.Scene {
     g.clear();
 
     if (run.phase === 'prep') {
-      // Subtle deployment zone border on the left side
-      g.lineStyle(1, 0x94a3b8, 0.3);
-      g.strokeRect(28, 92, 268, 178);
+      // Subtle deployment zone border on the sandy combat ground floor
+      g.lineStyle(1, 0xfef08a, 0.34);
+      g.strokeRect(PREP_ZONE.x, PREP_ZONE.y, PREP_ZONE.w, PREP_ZONE.h);
     }
 
     // Highlight selected unit
@@ -502,24 +548,29 @@ export class BattleScene extends Phaser.Scene {
     for (const unit of run.units) {
       const def = catalog.alliesById[unit.defId] ?? catalog.allies[0];
       const texKey = `unit_${def.id}`;
+      const baseScale = this.getUnitBaseScale(def.tier, false);
+      const rarity = getRarityDisplay(def.grade, def.tier);
+      const showHalo = def.tier >= 2 || def.class === 'jester';
       let view = this.allyViews.get(unit.uid);
 
       if (!view) {
-        const auraColor = RARITY_GLOW_HEX[def.grade] ?? 0x090a14;
-        const aura = this.add.ellipse(unit.x, unit.y - 10, 26, 26, auraColor, 0).setDepth(9).setVisible(false);
-        const shadow = this.add.ellipse(unit.x, unit.y + 1, 18, 6, 0x090a14, 0.45).setDepth(10);
-        const sprite = this.add.sprite(unit.x, unit.y, texKey).setDepth(Math.round(unit.y));
+        const aura = this.add
+          .ellipse(unit.x, unit.y + 1, 24, 9, rarity.hex, showHalo ? 0.16 : 0)
+          .setStrokeStyle(1.5, rarity.hex, showHalo ? 0.92 : 0)
+          .setDepth(9);
+        const shadow = this.add.ellipse(unit.x, unit.y + 1, Math.round(20 * baseScale), Math.round(6 * baseScale), 0x090a14, 0.45).setDepth(10);
+        const sprite = this.add.sprite(unit.x, unit.y, texKey).setDepth(Math.round(unit.y)).setScale(baseScale);
         sprite.setOrigin(def.assets.anchor[0], def.assets.anchor[1]);
 
-        const hpBg = this.add.rectangle(unit.x, unit.y - 31, 22, 4, 0x14121d).setDepth(45);
-        const hpFill = this.add.rectangle(unit.x - 10, unit.y - 31, 20, 2, 0x4ade80).setOrigin(0, 0.5).setDepth(46);
-        const shieldFill = this.add.rectangle(unit.x - 10, unit.y - 34, 20, 2, 0x38bdf8).setOrigin(0, 0.5).setDepth(46);
+        const hpBg = this.add.rectangle(unit.x, unit.y - 40, 26, 4, 0x14121d).setDepth(45);
+        const hpFill = this.add.rectangle(unit.x - 12, unit.y - 40, 24, 2, 0x4ade80).setOrigin(0, 0.5).setDepth(46);
+        const shieldFill = this.add.rectangle(unit.x - 12, unit.y - 43, 24, 2, 0x38bdf8).setOrigin(0, 0.5).setDepth(46);
 
         const badgeText = this.add
-          .text(unit.x, unit.y - 39, '', {
+          .text(unit.x, unit.y - 49, '', {
             fontFamily: '"Press Start 2P", monospace',
             fontSize: '6px',
-            color: '#f8fafc',
+            color: rarity.cssColor,
             stroke: '#14121d',
             strokeThickness: 2
           })
@@ -527,7 +578,7 @@ export class BattleScene extends Phaser.Scene {
           .setDepth(47);
 
         const lockBadge = this.add
-          .text(unit.x + 11, unit.y - 24, 'L', {
+          .text(unit.x + 13, unit.y - 34, 'L', {
             fontFamily: '"Press Start 2P", monospace',
             fontSize: '6px',
             color: '#fde047',
@@ -539,6 +590,7 @@ export class BattleScene extends Phaser.Scene {
 
         view = {
           uid: unit.uid,
+          baseScale,
           aura,
           sprite,
           shadow,
@@ -558,12 +610,19 @@ export class BattleScene extends Phaser.Scene {
         view.sprite.setTexture(texKey);
         view.currentAnim = '';
       }
+      if (view.baseScale !== baseScale) {
+        view.baseScale = baseScale;
+        if (!this.tweens.isTweening(view.sprite)) {
+          view.sprite.setScale(baseScale);
+        }
+      }
 
       const dead = unit.hp <= 0;
       const drawX = this.draggingUid === unit.uid ? view.sprite.x : unit.x;
       const drawY = this.draggingUid === unit.uid ? view.sprite.y : unit.y;
+      const barYOff = Math.round(33 * view.baseScale);
 
-      view.aura.setVisible(false);
+      view.aura.setVisible(!dead && showHalo);
       view.sprite.setVisible(!dead);
       view.shadow.setVisible(!dead);
       view.hpBg.setVisible(!dead);
@@ -573,28 +632,32 @@ export class BattleScene extends Phaser.Scene {
       view.lockBadge.setVisible(!dead && unit.locked);
 
       if (!dead) {
-        view.aura.setPosition(Math.round(drawX), Math.round(drawY - 12));
-        view.aura.setFillStyle(RARITY_GLOW_HEX[def.grade] ?? 0x090a14, def.tier >= 2 || def.class === 'jester' ? 0.34 : 0);
-        view.aura.setDepth(Math.max(8, Math.round(drawY) - 1));
+        if (showHalo) {
+          view.aura.setPosition(Math.round(drawX), Math.round(drawY + 1));
+          view.aura.setFillStyle(rarity.hex, 0.16);
+          view.aura.setStrokeStyle(1.5, rarity.hex, 0.92);
+          view.aura.setDepth(Math.max(8, Math.round(drawY) - 1));
+        }
         view.sprite.setPosition(Math.round(drawX), Math.round(drawY));
         view.sprite.setDepth(this.draggingUid === unit.uid ? 75 : Math.round(drawY));
         view.shadow.setPosition(Math.round(drawX), Math.round(drawY + 1));
+        view.shadow.setSize(Math.round(20 * view.baseScale), Math.round(6 * view.baseScale));
 
         const hpRatio = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
-        view.hpBg.setPosition(Math.round(drawX), Math.round(drawY - 31));
-        view.hpFill.setPosition(Math.round(drawX - 10), Math.round(drawY - 31));
-        view.hpFill.width = Math.max(1, Math.round(20 * hpRatio));
+        view.hpBg.setPosition(Math.round(drawX), Math.round(drawY - barYOff));
+        view.hpFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff));
+        view.hpFill.width = Math.max(1, Math.round(24 * hpRatio));
         view.hpFill.setFillStyle(hpRatio > 0.45 ? 0x4ade80 : hpRatio > 0.2 ? 0xfbbf24 : 0xef4444);
 
         const shieldRatio = Math.max(0, Math.min(1, unit.shield / Math.max(1, unit.maxHp)));
-        view.shieldFill.setPosition(Math.round(drawX - 10), Math.round(drawY - 34));
-        view.shieldFill.width = Math.max(1, Math.round(20 * shieldRatio));
+        view.shieldFill.setPosition(Math.round(drawX - 12), Math.round(drawY - barYOff - 3));
+        view.shieldFill.width = Math.max(1, Math.round(24 * shieldRatio));
 
-        view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - 39));
-        view.badgeText.setColor(TIER_COLORS[def.tier] ?? '#f8fafc');
-        view.badgeText.setText(`${def.tier}* L${unit.absorbLv}`);
+        view.badgeText.setPosition(Math.round(drawX), Math.round(drawY - barYOff - 9));
+        view.badgeText.setColor(rarity.cssColor);
+        view.badgeText.setText(`${rarity.shortLabel}${def.tier} L${unit.absorbLv}`);
 
-        view.lockBadge.setPosition(Math.round(drawX + 12), Math.round(drawY - 26));
+        view.lockBadge.setPosition(Math.round(drawX + 13), Math.round(drawY - barYOff + 6));
 
         view.sprite.setTint(unit.hitFlashTimer > 0 ? 0xffaaaa : 0xffffff);
 
@@ -606,7 +669,7 @@ export class BattleScene extends Phaser.Scene {
             view.sprite.play({ key: skillKey, startFrame: 0 }, false);
             view.currentAnim = skillKey;
           }
-          this.triggerLungeTween(view.sprite, 1, true);
+          this.triggerLungeTween(view.sprite, 1, true, view.baseScale);
         } else if (unit.attackSeq !== view.lastAttackSeq) {
           view.lastAttackSeq = unit.attackSeq;
           const atkKey = `${texKey}:${def.attack_type === 'heal' ? 'skill' : 'attack'}`;
@@ -614,7 +677,7 @@ export class BattleScene extends Phaser.Scene {
             view.sprite.play({ key: atkKey, startFrame: 0 }, false);
             view.currentAnim = atkKey;
           }
-          this.triggerLungeTween(view.sprite, 1, false);
+          this.triggerLungeTween(view.sprite, 1, false, view.baseScale);
         } else {
           const desiredAnim = `${texKey}:${unit.animState}`;
           const lockAction =
@@ -629,21 +692,21 @@ export class BattleScene extends Phaser.Scene {
     }
   }
 
-  private triggerLungeTween(sprite: Phaser.GameObjects.Sprite, dir: 1 | -1, heavy = false): void {
+  private triggerLungeTween(sprite: Phaser.GameObjects.Sprite, dir: 1 | -1, heavy = false, baseScale = 1.24): void {
     if (!sprite.active) return;
     this.tweens.killTweensOf(sprite);
-    sprite.setScale(1, 1);
+    sprite.setScale(baseScale, baseScale);
     const originX = sprite.x;
     this.tweens.add({
       targets: sprite,
       x: Math.round(originX + dir * (heavy ? 7 : 5)),
-      scaleX: heavy ? 1.22 : 1.15,
-      scaleY: heavy ? 0.86 : 0.88,
+      scaleX: baseScale * (heavy ? 1.18 : 1.12),
+      scaleY: baseScale * (heavy ? 0.86 : 0.9),
       duration: heavy ? 110 : 85,
       yoyo: true,
       ease: 'Quad.easeOut',
       onComplete: () => {
-        if (sprite.active) sprite.setScale(1, 1);
+        if (sprite.active) sprite.setScale(baseScale, baseScale);
       }
     });
   }
@@ -667,30 +730,38 @@ export class BattleScene extends Phaser.Scene {
     for (const enemy of enemies) {
       if (enemy.isBoss && enemy.hp > 0) activeBoss = enemy;
       const texKey = `unit_${enemy.defId}`;
+      const baseScale = this.getUnitBaseScale(1, enemy.isBoss, enemy.archetype);
       let view = this.enemyViews.get(enemy.uid);
 
       if (!view) {
         const shadow = this.add
-          .ellipse(enemy.x, enemy.y + 1, enemy.isBoss ? 44 : 18, enemy.isBoss ? 12 : 6, 0x090a14, 0.5)
+          .ellipse(
+            enemy.x,
+            enemy.y + 1,
+            enemy.isBoss ? 52 : Math.round(20 * baseScale),
+            enemy.isBoss ? 14 : Math.round(6 * baseScale),
+            0x090a14,
+            0.5
+          )
           .setDepth(10);
-        const sprite = this.add.sprite(enemy.x, enemy.y, texKey).setDepth(Math.round(enemy.y));
+        const sprite = this.add.sprite(enemy.x, enemy.y, texKey).setDepth(Math.round(enemy.y)).setScale(baseScale);
         const anchorY = enemy.isBoss ? 0.925 : 0.9167;
         sprite.setOrigin(0.5, anchorY);
 
-        const barW = enemy.isBoss ? 46 : 20;
-        const barYOff = enemy.isBoss ? 64 : 30;
+        const barW = enemy.isBoss ? 52 : 24;
+        const barYOff = enemy.isBoss ? 76 : Math.round(33 * baseScale);
         const hpBg = this.add.rectangle(enemy.x, enemy.y - barYOff, barW + 2, 4, 0x14121d).setDepth(45);
         const hpFill = this.add
           .rectangle(enemy.x - barW / 2, enemy.y - barYOff, barW, 2, enemy.isBoss ? 0xfacc15 : 0xef4444)
           .setOrigin(0, 0.5)
           .setDepth(46);
 
-        view = { uid: enemy.uid, sprite, shadow, hpBg, hpFill, currentAnim: '', lastAttackSeq: enemy.attackSeq };
+        view = { uid: enemy.uid, baseScale, sprite, shadow, hpBg, hpFill, currentAnim: '', lastAttackSeq: enemy.attackSeq };
         this.enemyViews.set(enemy.uid, view);
       }
 
-      const barW = enemy.isBoss ? 46 : 20;
-      const barYOff = enemy.isBoss ? 64 : 30;
+      const barW = enemy.isBoss ? 52 : 24;
+      const barYOff = enemy.isBoss ? 76 : Math.round(33 * view.baseScale);
       const hpRatio = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
 
       view.sprite.setPosition(Math.round(enemy.x), Math.round(enemy.y));
@@ -712,7 +783,7 @@ export class BattleScene extends Phaser.Scene {
           view.sprite.play({ key: atkKey, startFrame: 0 }, false);
           view.currentAnim = atkKey;
         }
-        this.triggerLungeTween(view.sprite, -1);
+        this.triggerLungeTween(view.sprite, -1, enemy.isBoss, view.baseScale);
       } else {
         const desiredAnim = `${texKey}:${enemy.animState}`;
         const lockAttack = view.currentAnim.endsWith(':attack') && view.sprite.anims.isPlaying;
@@ -814,10 +885,11 @@ export class BattleScene extends Phaser.Scene {
       const draggedUnit = run.units.find((u) => u.uid === this.draggingUid);
       if (!view || !draggedUnit) return;
 
-      const nx = Math.max(34, Math.min(286, pointer.x + this.dragOffsetX));
-      const ny = Math.max(96, Math.min(262, pointer.y + this.dragOffsetY));
+      const nx = Math.max(ALLY_MIN_X, Math.min(ALLY_MAX_X, pointer.x + this.dragOffsetX));
+      const ny = Math.max(WALK_MIN_Y, Math.min(WALK_MAX_Y, pointer.y + this.dragOffsetY));
       view.sprite.setPosition(Math.round(nx), Math.round(ny));
       view.shadow.setPosition(Math.round(nx), Math.round(ny + 1));
+      view.aura.setPosition(Math.round(nx), Math.round(ny + 1));
 
       // Check Absorb target hover (only if dragged unit is unlocked)
       let hoverTarget: string | null = null;

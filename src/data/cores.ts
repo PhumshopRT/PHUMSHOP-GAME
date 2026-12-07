@@ -41,7 +41,7 @@ export const CORES: CoreDef[] = [
     id: 'prism_magnet',
     name: 'Prism Magnet',
     category: 'slot',
-    description: 'Significantly increases Joker wild symbol odds on the 3x3 reels.'
+    description: 'Increases Joker wild frequency and boosts Rare, Legendary & Prism summon odds by 1.6x.'
   },
   {
     id: 'war_drum',
@@ -83,7 +83,7 @@ export const CORES: CoreDef[] = [
     id: 'lucky_horseshoe',
     name: 'Lucky Horseshoe',
     category: 'slot',
-    description: 'Every 3rd spin in a wave spawns an extra Tier 1 reinforcement on win.'
+    description: 'Boosts Uncommon+ summon odds by 1.35x and spawns an extra reinforcement every 3rd winning spin.'
   }
 ];
 
