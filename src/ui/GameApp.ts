@@ -165,12 +165,13 @@ export class GameApp {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    const frameUrl = (name: string) =>
-      `url("${new URL(`./assets/ui/frames/${name}`, document.baseURI).href}")`;
-    this.root.style.setProperty('--frame-parchment', frameUrl('frame_parchment.png'));
-    this.root.style.setProperty('--frame-slate', frameUrl('frame_slate_panel.png'));
-    this.root.style.setProperty('--frame-cabinet', frameUrl('frame_cabinet.png'));
-    this.root.style.setProperty('--frame-scroll', frameUrl('frame_scroll_card.png'));
+    const uiAssetUrl = (relPath: string) =>
+      `url("${new URL(`./assets/ui/${relPath}`, document.baseURI).href}")`;
+    this.root.style.setProperty('--frame-parchment', uiAssetUrl('frames/frame_parchment.png'));
+    this.root.style.setProperty('--frame-slate', uiAssetUrl('frames/frame_slate_panel.png'));
+    this.root.style.setProperty('--frame-cabinet', uiAssetUrl('frames/frame_cabinet.png'));
+    this.root.style.setProperty('--frame-scroll', uiAssetUrl('frames/frame_scroll_card.png'));
+    this.root.style.setProperty('--shop-merchant-sheet', uiAssetUrl('skeleton_merchant_sheet.png'));
     const loaded = loadMetaSave();
     this.meta = loaded.save;
     document.documentElement.lang = this.lang;
@@ -1284,7 +1285,9 @@ export class GameApp {
                       ? `
                     <div class="skeleton-shop-view" role="region" aria-label="Skeleton Shop">
                       <div id="shop-stage-view" class="shop-bg-anim-wrap ${this.shopReacting ? 'reacting' : ''}">
-                        <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_bg.png" alt="${ui.skeletonMerchantDefault}" />
+                        <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_room.png" alt="" />
+                        <div class="shop-merchant-sprite" role="img" aria-label="${ui.skeletonMerchantDefault}"></div>
+                        <img class="pixel-img shop-counter-lip-img" src="./assets/ui/skeleton_shop_counter_lip.png" alt="" aria-hidden="true" />
                         <span class="shop-candle-glow c1" aria-hidden="true"></span>
                         <span class="shop-candle-glow c2" aria-hidden="true"></span>
                       </div>
