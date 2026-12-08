@@ -165,10 +165,12 @@ export class GameApp {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.root.style.setProperty('--frame-parchment', "url('./assets/ui/frames/frame_parchment.png')");
-    this.root.style.setProperty('--frame-slate', "url('./assets/ui/frames/frame_slate_panel.png')");
-    this.root.style.setProperty('--frame-cabinet', "url('./assets/ui/frames/frame_cabinet.png')");
-    this.root.style.setProperty('--frame-scroll', "url('./assets/ui/frames/frame_scroll_card.png')");
+    const frameUrl = (name: string) =>
+      `url("${new URL(`./assets/ui/frames/${name}`, document.baseURI).href}")`;
+    this.root.style.setProperty('--frame-parchment', frameUrl('frame_parchment.png'));
+    this.root.style.setProperty('--frame-slate', frameUrl('frame_slate_panel.png'));
+    this.root.style.setProperty('--frame-cabinet', frameUrl('frame_cabinet.png'));
+    this.root.style.setProperty('--frame-scroll', frameUrl('frame_scroll_card.png'));
     const loaded = loadMetaSave();
     this.meta = loaded.save;
     document.documentElement.lang = this.lang;
