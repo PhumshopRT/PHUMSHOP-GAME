@@ -195,7 +195,7 @@ export function renderLeftUnitPanel(opts: UnitPanelRenderOpts): string {
 
               if (impDef && impText) {
                 return `
-                  <div class="usp-slot filled ${pendingImp ? 'swap-ready' : ''}" title="${impText.name}: ${impText.desc}">
+                  <div class="usp-slot filled imp-${impDef.tier} ${pendingImp ? 'swap-ready' : ''}" title="${impText.name}: ${impText.desc}">
                     <img class="pixel-img" src="./assets/ui/imprints/${impDef.id}.png" alt="${impText.name}" width="22" height="22" onerror="this.style.display='none'" />
                     <div class="usp-slot-info">
                       <div class="usp-slot-name">${impText.name}</div>

@@ -135,6 +135,15 @@ export class GameApp {
   private focusedMetaNodeId = 'starting_gold';
   private showWaveFoes = false;
   private showRarityPop = false;
+  private selectedShopOfferId: string | null = null;
+  private shopReacting = false;
+  private shopReactTimer: number | null = null;
+  private inspectedDockTip: {
+    title: string;
+    body: string;
+    itemIdx?: number;
+    canUse?: boolean;
+  } | null = null;
   private isSpinning = false;
   private spinningCols: [boolean, boolean, boolean] = [false, false, false];
   private landedCols: [boolean, boolean, boolean] = [false, false, false];
@@ -156,6 +165,10 @@ export class GameApp {
 
   constructor(root: HTMLElement) {
     this.root = root;
+    this.root.style.setProperty('--frame-parchment', "url('./assets/ui/frames/frame_parchment.png')");
+    this.root.style.setProperty('--frame-slate', "url('./assets/ui/frames/frame_slate_panel.png')");
+    this.root.style.setProperty('--frame-cabinet', "url('./assets/ui/frames/frame_cabinet.png')");
+    this.root.style.setProperty('--frame-scroll', "url('./assets/ui/frames/frame_scroll_card.png')");
     const loaded = loadMetaSave();
     this.meta = loaded.save;
     document.documentElement.lang = this.lang;
@@ -351,6 +364,9 @@ export class GameApp {
     this.dpsDrawerOpen = false;
     this.showWaveFoes = false;
     this.showRarityPop = false;
+    this.selectedShopOfferId = this.run.shopOffers.find((o) => !o.purchased)?.offerId ?? null;
+    this.inspectedDockTip = null;
+    this.shopReacting = false;
     this.scene?.setWaveRuntime(null);
     this.render();
     this.scene?.syncFromBridge();
@@ -711,7 +727,72 @@ export class GameApp {
     }
     this.sound.playUiClick();
     this.stageView = force ?? (this.stageView === 'shop' ? 'battle' : 'shop');
+    if (this.stageView === 'shop') {
+      this.selectedShopOfferId = this.run.shopOffers.find((o) => !o.purchased)?.offerId ?? this.run.shopOffers[0]?.offerId ?? null;
+    }
+    this.inspectedDockTip = null;
     this.render();
+  }
+
+  private triggerShopMerchantReaction(): void {
+    this.shopReacting = true;
+    if (this.shopReactTimer !== null) {
+      window.clearTimeout(this.shopReactTimer);
+    }
+    this.shopReactTimer = window.setTimeout(() => {
+      this.shopReacting = false;
+      this.shopReactTimer = null;
+      const el = this.root.querySelector('#shop-stage-view');
+      el?.classList.remove('reacting');
+    }, 420);
+  }
+
+  private handleBuyOffer(offerId: string): void {
+    if (!this.run) return;
+    const offer = this.run.shopOffers.find((o) => o.offerId === offerId);
+    const r = buyShopOffer(this.run, offerId, this.meta, this.catalog);
+    const ui = getUiStrings(this.lang);
+    const itemDef = offer ? ITEMS_BY_ID[offer.itemId] : null;
+    if (r.ok && itemDef) {
+      this.sound.playCoin();
+      this.triggerShopMerchantReaction();
+      const locName = getItemText(itemDef.id, this.lang).name;
+      if (itemDef.kind === 'manual' && itemDef.manualClass) {
+        const lv = this.run.manuals?.[itemDef.manualClass] ?? 1;
+        this.showToast(ui.toastShopUpgraded(locName, lv));
+      } else if (itemDef.kind === 'instant') {
+        this.showToast(ui.toastShopActivated(locName));
+      } else {
+        this.showToast(ui.toastShopPurchased(locName));
+      }
+      this.selectedShopOfferId =
+        this.run.shopOffers.find((o) => !o.purchased)?.offerId ?? offerId;
+    } else {
+      this.sound.playUiClick();
+      this.showToast(localizeReason(r.message, this.lang));
+    }
+    this.render();
+    this.scene?.syncFromBridge();
+  }
+
+  private handleUseItem(idx: number): void {
+    if (!this.run) return;
+    const usedId = this.run.items[idx];
+    const r = useInventoryItem(this.run, idx, this.meta, this.catalog);
+    const ui = getUiStrings(this.lang);
+    if (r.ok && usedId) {
+      this.sound.playAbsorb();
+      this.inspectedDockTip = null;
+      this.showToast(ui.toastItemUsed(getItemText(usedId, this.lang).name));
+    } else {
+      this.sound.playUiClick();
+      this.showToast(localizeReason(r.message, this.lang));
+    }
+    if (r.summoned) {
+      this.triggerSummonPresentation([r.summoned], r.summoned.tier >= 5);
+    }
+    this.render();
+    this.scene?.syncFromBridge();
   }
 
   private updateTopAndInspectorFast(): void {
@@ -865,16 +946,27 @@ export class GameApp {
         ? ui.hordeWaveShort
         : ui.inWaves(wavesUntilCheck === 0 ? 5 : wavesUntilCheck);
 
-    // Default tooltip inside Skeleton Shop
-    const firstOffer = run?.shopOffers.find((o) => !o.purchased) ?? run?.shopOffers[0];
-    const firstOfferDef = firstOffer ? ITEMS_BY_ID[firstOffer.itemId] : null;
-    const firstOfferText = firstOfferDef ? getItemText(firstOfferDef.id, lang) : null;
-    const firstOfferLv =
-      firstOfferDef?.manualClass && run ? (run.manuals?.[firstOfferDef.manualClass] ?? 0) : 0;
-    const defaultTipTitle = firstOfferText?.name ?? ui.skeletonMerchantDefault;
-    const defaultTipBody = firstOfferText
-      ? `${firstOfferText.desc}${firstOfferDef?.manualClass ? ` (Lv.${firstOfferLv})` : ''}`
+    // Active tooltip inside Skeleton Shop (supports both hover & iPad tap inspection)
+    const inspectedOffer =
+      run?.shopOffers.find((o) => o.offerId === this.selectedShopOfferId) ??
+      run?.shopOffers.find((o) => !o.purchased) ??
+      run?.shopOffers[0] ??
+      null;
+    const inspectedOfferDef = inspectedOffer ? ITEMS_BY_ID[inspectedOffer.itemId] : null;
+    const inspectedOfferText = inspectedOfferDef ? getItemText(inspectedOfferDef.id, lang) : null;
+    const inspectedOfferLv =
+      inspectedOfferDef?.manualClass && run ? (run.manuals?.[inspectedOfferDef.manualClass] ?? 0) : null;
+    const defaultTipTitle = inspectedOfferText?.name ?? ui.skeletonMerchantDefault;
+    const defaultTipBody = inspectedOfferText
+      ? `${inspectedOfferText.desc}${inspectedOfferLv !== null ? ` (Lv.${inspectedOfferLv})` : ''}`
       : ui.skeletonMerchantHint;
+    const canBuyInspected = Boolean(
+      run &&
+        inspectedOffer &&
+        !inspectedOffer.purchased &&
+        !pendingBlocked &&
+        run.essence >= inspectedOffer.costEssence
+    );
 
     this.root.innerHTML = `
       <div class="app-shell lang-${lang}">
@@ -905,6 +997,11 @@ export class GameApp {
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_skull.png" alt="Wave" width="16" height="16" />
                 <span>${run?.endlessMode ? `W${run.wave}` : `${run?.wave ?? 1}/${run?.maxWaves ?? 20}`}</span>
               </span>
+              ${
+                run?.endlessMode
+                  ? `<span class="res-item endless-mult" title="${ui.endlessScaleTip}">x${(1 + Math.max(0, run.wave - 1) * 0.05).toFixed(1)}</span>`
+                  : ''
+              }
               <span class="res-item res-check ${isDangerWave ? 'danger' : ''}" title="${ui.checkpointTip} (W${nextCheckWave})">
                 <img class="pixel-img res-icon-img" src="./assets/ui/icons/hud_boss.png" alt="Checkpoint" width="16" height="16" />
                 <span>${checkStatusText}</span>
@@ -1039,16 +1136,16 @@ export class GameApp {
                   }
                   const item = ITEMS_BY_ID[st.itemId];
                   const itemText = getItemText(st.itemId, lang);
+                  const isSelItem = this.inspectedDockTip?.itemIdx === st.firstIdx;
                   return `
                     <button
                       type="button"
-                      class="item-slot filled"
-                      data-action="use-item"
+                      class="item-slot filled ${isSelItem ? 'selected' : ''}"
+                      data-action="inspect-item"
                       data-idx="${st.firstIdx}"
                       data-tip-title="${itemText.name}"
                       data-tip-body="${itemText.desc}"
                       title="${itemText.name}: ${itemText.desc}"
-                      ${!run || run.phase !== 'prep' || pendingBlocked ? 'disabled' : ''}
                     >
                       <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/fate_stone_basic.png'}" alt="${itemText.name}" width="26" height="26" />
                       ${st.count > 1 ? `<span class="slot-qty">${st.count}</span>` : ''}
@@ -1075,7 +1172,7 @@ export class GameApp {
 
           <section class="right-stage-area" aria-label="2D Battlefield and Controls">
             <div class="battle-stage-row">
-              <div class="parchment-bezel">
+              <div class="parchment-bezel ${run?.endlessMode ? 'endless-mode' : ''}">
                 ${
                   this.summonBanner && !isShopOpen
                     ? `
@@ -1184,10 +1281,36 @@ export class GameApp {
                     isShopOpen && run
                       ? `
                     <div class="skeleton-shop-view" role="region" aria-label="Skeleton Shop">
-                      <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_bg.png" alt="${ui.skeletonMerchantDefault}" />
+                      <div id="shop-stage-view" class="shop-bg-anim-wrap ${this.shopReacting ? 'reacting' : ''}">
+                        <img class="pixel-img shop-bg-img" src="./assets/ui/skeleton_shop_bg.png" alt="${ui.skeletonMerchantDefault}" />
+                        <span class="shop-candle-glow c1" aria-hidden="true"></span>
+                        <span class="shop-candle-glow c2" aria-hidden="true"></span>
+                      </div>
+                      <div class="shop-hanging-sign" aria-hidden="true">
+                        <span class="shop-chain l"></span>
+                        <span class="shop-chain r"></span>
+                        <strong>SHOP</strong>
+                      </div>
                       <div class="shop-tooltip-card">
                         <div id="shop-tip-title" class="shop-tip-title">${defaultTipTitle}</div>
                         <div id="shop-tip-body" class="shop-tip-body">${defaultTipBody}</div>
+                        ${
+                          inspectedOffer && !inspectedOffer.purchased
+                            ? `
+                          <div class="shop-tip-footer">
+                            <button
+                              type="button"
+                              class="shop-buy-cta"
+                              data-action="confirm-buy-offer"
+                              data-id="${inspectedOffer.offerId}"
+                              ${!canBuyInspected ? 'disabled' : ''}
+                            >
+                              ${canBuyInspected ? ui.shopBuyBtn(inspectedOffer.costEssence) : ui.shopNeedEssence}
+                            </button>
+                          </div>
+                        `
+                            : `<div class="shop-tip-hint">${ui.shopTapHint}</div>`
+                        }
                       </div>
                       <div class="shop-counter-bar">
                         <div class="shop-offers-group">
@@ -1201,15 +1324,18 @@ export class GameApp {
                               const tipBody = `${itemText.desc}${mLv !== null ? ` (Lv.${mLv})` : ''}`;
                               const affordable =
                                 !offer.purchased && !pendingBlocked && run.essence >= offer.costEssence;
+                              const isSelected = inspectedOffer?.offerId === offer.offerId;
                               return `
                                 <button
                                   type="button"
-                                  class="shop-offer-slot ${offer.purchased ? 'sold' : ''}"
-                                  data-action="buy-offer"
+                                  class="shop-offer-slot ${offer.purchased ? 'sold' : !affordable ? 'cant-afford' : ''} ${isSelected ? 'selected' : ''}"
+                                  data-action="select-offer"
                                   data-id="${offer.offerId}"
                                   data-tip-title="${itemText.name}"
                                   data-tip-body="${tipBody}"
-                                  ${!affordable ? 'disabled' : ''}
+                                  data-cost="${offer.costEssence}"
+                                  data-can-buy="${affordable ? '1' : '0'}"
+                                  data-sold="${offer.purchased ? '1' : '0'}"
                                 >
                                   <img class="pixel-img" src="./${item?.icon ?? 'assets/ui/items/iron_gauntlet.png'}" alt="${itemText.name}" width="32" height="32" />
                                   ${mLv !== null ? `<span class="shop-lv-badge">Lv.${mLv}</span>` : ''}
@@ -1289,6 +1415,24 @@ export class GameApp {
             </div>
 
             <div class="bottom-dock">
+              ${
+                this.inspectedDockTip
+                  ? `
+                <div class="dock-inspect-popover" role="region" aria-label="${this.inspectedDockTip.title}">
+                  <div class="dip-head">
+                    <strong>${this.inspectedDockTip.title}</strong>
+                    <button type="button" class="dip-close" data-action="close-dock-tip" aria-label="${ui.close}">✕</button>
+                  </div>
+                  <p class="dip-body">${this.inspectedDockTip.body}</p>
+                  ${
+                    this.inspectedDockTip.canUse && this.inspectedDockTip.itemIdx !== undefined
+                      ? `<button type="button" class="dip-use-btn" data-action="confirm-use-item" data-idx="${this.inspectedDockTip.itemIdx}">${ui.useItemBtn}</button>`
+                      : ''
+                  }
+                </div>
+              `
+                  : ''
+              }
               <div class="core-sockets" aria-label="Active Manuals and Cores">
                 <div class="dock-label">${lang === 'th' ? `เรลิก & ตำราคลาส (${relicSockets.length}/8)` : `RELICS & MANUALS (${relicSockets.length}/8)`}</div>
                 <div class="sockets-row">
@@ -1296,16 +1440,17 @@ export class GameApp {
                     const rel = relicSockets[i];
                     if (!rel) return `<div class="relic-socket empty" title="${ui.emptySocketTip}"></div>`;
                     return `
-                      <div
+                      <button
+                        type="button"
                         class="relic-socket filled ${rel.colorClass}"
-                        tabindex="0"
+                        data-action="inspect-relic"
                         data-tip-title="${rel.name}"
                         data-tip-body="${rel.desc}"
                         title="${rel.name}: ${rel.desc}"
                       >
                         <img class="pixel-img" src="./${rel.icon}" alt="${rel.name}" width="24" height="24" />
                         ${rel.badge ? `<span class="relic-lv">${rel.badge}</span>` : ''}
-                      </div>
+                      </button>
                     `;
                   }).join('')}
                 </div>
@@ -1555,7 +1700,7 @@ export class GameApp {
               <span class="stat-chip">${ui.wavesClearedStat(run.runResult.wavesCleared, run.maxWaves)}</span>
               <span class="stat-chip gold">${ui.originiteEarnedStat(run.runResult.originiteEarned)}</span>
             </div>
-            ${renderBestUnitShowcase(run, this.catalog, lang)}
+            ${renderBestUnitShowcase(run, this.catalog, lang, Math.max(this.meta.bestWaveByStage[run.stageId] ?? 0, run.wave))}
             <div class="top-group" style="justify-content:flex-end;">
               <button type="button" data-action="open-meta">${ui.upgradeTreeBtn}</button>
               <button type="button" data-action="open-hub">${ui.stageHubBtn}</button>
@@ -1921,56 +2066,77 @@ export class GameApp {
           case 'start-run':
             this.startNewRunFromHub();
             break;
+          case 'select-offer':
+            if (this.run && btn.dataset.id) {
+              const id = btn.dataset.id;
+              const offer = this.run.shopOffers.find((o) => o.offerId === id);
+              const canSecondTapBuy = Boolean(
+                offer &&
+                  !offer.purchased &&
+                  !hasPendingChoice(this.run) &&
+                  this.run.essence >= offer.costEssence &&
+                  this.selectedShopOfferId === id
+              );
+              if (canSecondTapBuy) {
+                this.handleBuyOffer(id);
+              } else {
+                this.selectedShopOfferId = id;
+                this.sound.playUiClick();
+                this.triggerShopMerchantReaction();
+                this.render();
+              }
+            }
+            break;
+          case 'confirm-buy-offer':
           case 'buy-offer':
             if (this.run && btn.dataset.id) {
-              const offer = this.run.shopOffers.find((o) => o.offerId === btn.dataset.id);
-              const r = buyShopOffer(this.run, btn.dataset.id, this.meta, this.catalog);
-              const ui = getUiStrings(this.lang);
-              const itemDef = offer ? ITEMS_BY_ID[offer.itemId] : null;
-              if (r.ok && itemDef) {
-                this.sound.playCoin();
-                const locName = getItemText(itemDef.id, this.lang).name;
-                if (itemDef.kind === 'manual' && itemDef.manualClass) {
-                  const lv = this.run.manuals?.[itemDef.manualClass] ?? 1;
-                  this.showToast(ui.toastShopUpgraded(locName, lv));
-                } else if (itemDef.kind === 'instant') {
-                  this.showToast(ui.toastShopActivated(locName));
-                } else {
-                  this.showToast(ui.toastShopPurchased(locName));
-                }
-              } else {
-                this.sound.playUiClick();
-                this.showToast(localizeReason(r.message, this.lang));
-              }
-              this.render();
-              this.scene?.syncFromBridge();
+              this.handleBuyOffer(btn.dataset.id);
             }
             break;
           case 'reroll-shop':
             if (this.run && rerollShop(this.run)) {
               this.sound.playUiClick();
+              this.triggerShopMerchantReaction();
+              this.selectedShopOfferId =
+                this.run.shopOffers.find((o) => !o.purchased)?.offerId ?? null;
               this.render();
             }
             break;
-          case 'use-item':
+          case 'inspect-item':
             if (this.run) {
               const idx = Number(btn.dataset.idx ?? -1);
-              const usedId = this.run.items[idx];
-              const r = useInventoryItem(this.run, idx, this.meta, this.catalog);
-              const ui = getUiStrings(this.lang);
-              if (r.ok && usedId) {
-                this.sound.playAbsorb();
-                this.showToast(ui.toastItemUsed(getItemText(usedId, this.lang).name));
-              } else {
+              const itemId = this.run.items[idx];
+              if (itemId) {
+                const itTxt = getItemText(itemId, this.lang);
                 this.sound.playUiClick();
-                this.showToast(localizeReason(r.message, this.lang));
+                this.inspectedDockTip = {
+                  title: itTxt.name,
+                  body: itTxt.desc,
+                  itemIdx: idx,
+                  canUse: this.run.phase === 'prep' && !hasPendingChoice(this.run)
+                };
+                this.render();
               }
-              if (r.summoned) {
-                this.triggerSummonPresentation([r.summoned], r.summoned.tier >= 5);
-              }
-              this.render();
-              this.scene?.syncFromBridge();
             }
+            break;
+          case 'inspect-relic':
+            if (btn.dataset.tipTitle) {
+              this.sound.playUiClick();
+              this.inspectedDockTip = {
+                title: btn.dataset.tipTitle,
+                body: btn.dataset.tipBody ?? ''
+              };
+              this.render();
+            }
+            break;
+          case 'close-dock-tip':
+            this.sound.playUiClick();
+            this.inspectedDockTip = null;
+            this.render();
+            break;
+          case 'confirm-use-item':
+          case 'use-item':
+            this.handleUseItem(Number(btn.dataset.idx ?? -1));
             break;
           case 'pick-core':
             if (this.run && btn.dataset.id) {
@@ -2063,6 +2229,23 @@ export class GameApp {
         if (titleEl && bodyEl) {
           titleEl.textContent = el.dataset.tipTitle ?? '';
           bodyEl.textContent = el.dataset.tipBody ?? '';
+        }
+        if (el.classList.contains('shop-offer-slot') && el.dataset.id) {
+          const buyBtn = this.root.querySelector<HTMLButtonElement>('[data-action="confirm-buy-offer"]');
+          const tipCard = this.root.querySelector<HTMLElement>('.shop-tooltip-card');
+          if (tipCard && el.dataset.sold !== '1') {
+            if (buyBtn) {
+              const cost = Number(el.dataset.cost ?? 0);
+              const canBuy = el.dataset.canBuy === '1';
+              const ui = getUiStrings(this.lang);
+              buyBtn.dataset.id = el.dataset.id;
+              buyBtn.disabled = !canBuy;
+              buyBtn.textContent = canBuy ? ui.shopBuyBtn(cost) : ui.shopNeedEssence;
+              buyBtn.style.display = 'inline-flex';
+            }
+          } else if (buyBtn && el.dataset.sold === '1') {
+            buyBtn.style.display = 'none';
+          }
         }
       };
       el.addEventListener('mouseenter', updateTip);

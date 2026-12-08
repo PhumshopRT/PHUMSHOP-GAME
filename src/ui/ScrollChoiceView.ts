@@ -68,7 +68,7 @@ export function renderCoreDraftScrolls(run: RunState, lang: Language): string {
     <div class="modal-backdrop parchment-backdrop" role="dialog" aria-modal="true" aria-label="${ui.coreDraftTitle}">
       <div class="scroll-modal">
         <div class="scroll-header">
-          <h2 class="scroll-title">${ui.coreDraftTitle}</h2>
+          <div class="scroll-ribbon-banner"><h2 class="scroll-title">${ui.coreDraftTitle}</h2></div>
         </div>
         <div class="scroll-cards-row">
           ${draft
@@ -117,6 +117,11 @@ export function renderPromotionScrolls(
   const currentDef = currentUnit ? catalog.alliesById[currentUnit.defId] : null;
 
   const cmpArrow = (nextVal: number, prevVal: number): string => {
+    if (nextVal > prevVal && prevVal > 0) {
+      const ratio = nextVal / prevVal;
+      const arrows = ratio >= 1.4 ? '▲▲▲' : ratio >= 1.18 ? '▲▲' : '▲';
+      return `<span class="arrow-up">${arrows}</span>`;
+    }
     if (nextVal > prevVal) return `<span class="arrow-up">▲</span>`;
     if (nextVal < prevVal) return `<span class="arrow-dn">▼</span>`;
     return `<span class="arrow-eq">·</span>`;
@@ -126,7 +131,7 @@ export function renderPromotionScrolls(
     <div class="modal-backdrop parchment-backdrop" role="dialog" aria-modal="true" aria-label="${ui.promoChoiceTitle}">
       <div class="scroll-modal">
         <div class="scroll-header">
-          <h2 class="scroll-title">${ui.promoChoiceTitle}</h2>
+          <div class="scroll-ribbon-banner"><h2 class="scroll-title">${ui.promoChoiceTitle}</h2></div>
           <div class="scroll-sub">${ui.promoSubtitle}${currentDef ? `: ${currentDef.name}` : ''}</div>
         </div>
         <div class="scroll-cards-row">
@@ -180,7 +185,7 @@ export function renderAwakeningScrolls(run: RunState, lang: Language): string {
     <div class="modal-backdrop parchment-backdrop" role="dialog" aria-modal="true" aria-label="${ui.awakeningTitle(awake.threshold)}">
       <div class="scroll-modal">
         <div class="scroll-header">
-          <h2 class="scroll-title">${ui.awakeScrollTitle(roman)}</h2>
+          <div class="scroll-ribbon-banner"><h2 class="scroll-title">${ui.awakeScrollTitle(roman)}</h2></div>
           <div class="scroll-sub">${ui.awakeningTitle(awake.threshold)}</div>
         </div>
         <div class="scroll-cards-row">

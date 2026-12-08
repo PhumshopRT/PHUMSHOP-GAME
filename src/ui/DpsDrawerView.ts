@@ -101,7 +101,8 @@ export function renderDpsDrawer(
 export function renderBestUnitShowcase(
   run: RunState,
   catalog: RosterCatalog,
-  lang: Language
+  lang: Language,
+  bestWave = 0
 ): string {
   const ui = getUiStrings(lang);
   const candidates = buildLiveDpsEntries(run, catalog);
@@ -147,7 +148,10 @@ export function renderBestUnitShowcase(
           <div class="buc-name" style="color:${mvpRarityColor};">${mvpName}</div>
           <div class="buc-sub">${mvpGradeLabel} · Lv.${mvpLv} · ⚔ ${mvpDmg}</div>
         </div>
-        <div class="buc-time">${ui.totalTimeLabel}: <strong>${formatElapsedTime(run.runElapsedSec)}</strong></div>
+        <div class="buc-time">
+          <div>${ui.totalTimeLabel}: <strong>${formatElapsedTime(run.runElapsedSec)}</strong></div>
+          ${bestWave > 0 ? `<div class="buc-best-w">${ui.bestWaveLabel(bestWave)}</div>` : ''}
+        </div>
       </div>
     </div>
   `;

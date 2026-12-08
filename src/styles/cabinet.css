@@ -3376,3 +3376,435 @@ input:focus-visible {
   overflow-y: auto;
   padding-right: 2px;
 }
+
+/* ============================================================================
+   9-SLICE PIXEL FRAME CRAFTSMANSHIP, ANIMATED SHOP STAGE & IPAD TOUCH POLISH
+   ============================================================================ */
+
+/* Crisp pixelated 9-slice frame borders */
+.parchment-bezel {
+  border-style: solid;
+  border-width: 10px;
+  border-image: var(--frame-parchment) 16 / 14px;
+  background: #e3d2a4;
+  background-clip: padding-box;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+  padding: 5px 8px;
+}
+
+.parchment-bezel.endless-mode {
+  box-shadow: 0 0 0 2px #7c3aed, 0 0 24px rgba(139, 92, 246, 0.52);
+}
+
+.slot-cabinet {
+  border-style: solid;
+  border-width: 9px;
+  border-image: var(--frame-cabinet) 14 / 12px;
+  background: #38273b;
+  background-clip: padding-box;
+  padding: 4px 7px 6px;
+}
+
+.item-tray,
+.core-sockets,
+.unit-inspector,
+.dps-drawer,
+.modal-box,
+.dock-inspect-popover {
+  border-style: solid;
+  border-width: 8px;
+  border-image: var(--frame-slate) 14 / 10px;
+  background: #2b2138;
+  background-clip: padding-box;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65);
+}
+
+.unit-slide-panel {
+  border-style: solid;
+  border-width: 9px;
+  border-image: var(--frame-slate) 14 / 11px;
+  background: #21192d;
+  background-clip: padding-box;
+}
+
+/* Signature Rolled Parchment Scroll Cards & Ribbons */
+.scroll-ribbon-banner {
+  display: inline-block;
+  background: #f0e0b6;
+  color: #291c12;
+  border: 2px solid #221829;
+  box-shadow: inset 2px 2px 0 #fff7df, inset -2px -2px 0 #a89062, 0 4px 0 #140f1a;
+  padding: 5px 18px;
+  margin-bottom: 4px;
+}
+
+.scroll-ribbon-banner .scroll-title {
+  color: #291c12;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.scroll-card {
+  border-style: solid;
+  border-width: 18px 12px;
+  border-image: var(--frame-scroll) 20 14 20 14 / 18px 12px;
+  background: #eedfb9;
+  background-clip: padding-box;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.58);
+  padding: 6px 8px;
+  min-height: 215px;
+}
+
+/* Curled Mini Parchment Core Badge (Top-Left of Battle Header) */
+.core-badge-btn {
+  background: linear-gradient(180deg, #f3e4bc 0%, #cfb886 100%);
+  color: #261b12;
+  border: 2px solid #201728;
+  box-shadow: inset 2px 2px 0 #fff7de, inset -2px -2px 0 #9e875e, 0 2px 0 #140f1a;
+  font-weight: 700;
+}
+
+.core-badge-btn .core-gem {
+  color: #0284c7;
+}
+
+.core-badge-btn.ready {
+  background: linear-gradient(180deg, #fef08a 0%, #f59e0b 100%);
+  color: #291c12;
+  border-color: #67e8f9;
+}
+
+/* Endless Multiplier HUD Pill */
+.res-item.endless-mult {
+  background: #3b1d5e;
+  border: 1px solid #c084fc;
+  color: #f5d0fe;
+  padding: 1px 5px;
+  font-size: 9px;
+}
+
+/* Right-Edge Protruding Bookmark Tabs flush against Parchment Frame */
+.side-tabs {
+  flex: 0 0 58px;
+  margin-left: -2px;
+  padding: 6px 0;
+  gap: 5px;
+}
+
+.side-tab {
+  border: 2px solid #1a1322;
+  border-left: none;
+  border-radius: 0 3px 3px 0;
+  box-shadow: inset -2px 2px 0 rgba(255, 255, 255, 0.2), inset 0 -2px 0 rgba(0, 0, 0, 0.36), 2px 2px 0 #130e19;
+  transition: transform 0.1s steps(2);
+}
+
+.side-tab:hover:not(:disabled) {
+  transform: translateX(2px);
+}
+
+/* Hanging Color-Coded Bookmark Relic/Manual Sockets in Bottom Dock */
+.bottom-dock {
+  position: relative;
+}
+
+.relic-socket {
+  height: 38px;
+  border-radius: 0 0 3px 3px;
+}
+
+.relic-socket.filled {
+  cursor: pointer;
+  border: 2px solid #16101d;
+  box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.25), inset -2px -2px 0 rgba(0, 0, 0, 0.42), 0 2px 0 #100b16;
+  transition: transform 0.1s steps(2);
+}
+
+.relic-socket.filled:hover {
+  transform: translateY(-2px);
+}
+
+.relic-socket.filled.crimson {
+  background: linear-gradient(180deg, #991b1b 0%, #681317 100%);
+  border-color: #f87171;
+}
+
+.relic-socket.filled.green {
+  background: linear-gradient(180deg, #166534 0%, #114726 100%);
+  border-color: #4ade80;
+}
+
+.relic-socket.filled.blue {
+  background: linear-gradient(180deg, #1e40af 0%, #172b7a 100%);
+  border-color: #60a5fa;
+}
+
+.relic-socket.filled.purple {
+  background: linear-gradient(180deg, #6b21a8 0%, #481575 100%);
+  border-color: #c084fc;
+}
+
+.relic-socket.filled.gold {
+  background: linear-gradient(180deg, #a16207 0%, #714306 100%);
+  border-color: #fde047;
+}
+
+/* Touch / iPad Friendly Dock & Item Inspection Popover */
+.item-slot.filled.selected {
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 0 2px #fde047;
+}
+
+.dock-inspect-popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 8px;
+  z-index: 44;
+  width: min(320px, 92%);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--gold-hi);
+  border-bottom: 1px solid #4a3d5e;
+  padding-bottom: 4px;
+}
+
+.dip-close {
+  min-width: 26px;
+  min-height: 24px;
+  padding: 1px 6px;
+  font-size: 11px;
+}
+
+.dip-body {
+  margin: 0;
+  font-size: 11px;
+  color: #f1f5f9;
+  line-height: 1.4;
+}
+
+.dip-use-btn {
+  align-self: flex-start;
+  min-height: 36px;
+  padding: 4px 12px;
+  background: #15803d;
+  border: 2px solid #86efac;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+/* Color-Coded Imprint Plates (matching original SlotBound left unit panel) */
+.usp-slot.filled.imp-common {
+  background: linear-gradient(180deg, #334a66 0%, #24354a 100%);
+  border-color: #6b8eb8;
+}
+
+.usp-slot.filled.imp-rare {
+  background: linear-gradient(180deg, #2b5944 0%, #1d4030 100%);
+  border-color: #5bb388;
+}
+
+.usp-slot.filled.imp-epic {
+  background: linear-gradient(180deg, #522f78 0%, #381e54 100%);
+  border-color: #b779f7;
+}
+
+/* Animated Skeleton Shop Stage (Breathing, Candles, Hanging Sign, Explicit BUY CTA) */
+.shop-bg-anim-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+}
+
+.shop-bg-anim-wrap .shop-bg-img {
+  transform-origin: 40% 62%;
+  animation: merchantBreathe 2.6s steps(4) infinite;
+}
+
+.shop-bg-anim-wrap.reacting .shop-bg-img {
+  animation: merchantReact 0.42s steps(3) 1;
+}
+
+@keyframes merchantBreathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) scale(1.012);
+  }
+}
+
+@keyframes merchantReact {
+  0% {
+    transform: translateY(0px) scale(1);
+    filter: brightness(1);
+  }
+  45% {
+    transform: translateY(-5px) scale(1.022);
+    filter: brightness(1.12);
+  }
+  100% {
+    transform: translateY(0px) scale(1);
+    filter: brightness(1);
+  }
+}
+
+.shop-candle-glow {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 2;
+  mix-blend-mode: screen;
+  background: radial-gradient(circle, rgba(253, 186, 116, 0.38) 0%, rgba(245, 158, 11, 0) 70%);
+  animation: candleFlicker 1.9s steps(4) infinite;
+}
+
+.shop-candle-glow.c1 {
+  width: 90px;
+  height: 90px;
+  left: 1%;
+  top: 42%;
+}
+
+.shop-candle-glow.c2 {
+  width: 82px;
+  height: 82px;
+  left: 34%;
+  top: 4%;
+  animation-delay: 0.7s;
+}
+
+@keyframes candleFlicker {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.08);
+  }
+}
+
+.shop-hanging-sign {
+  position: absolute;
+  top: 12px;
+  left: 48%;
+  transform: translateX(-50%);
+  transform-origin: top center;
+  z-index: 3;
+  background: #2b2138;
+  border: 2px solid #8a7596;
+  box-shadow: inset 0 0 0 2px #17111a, 0 3px 0 rgba(0, 0, 0, 0.6);
+  padding: 4px 12px;
+  font-family: var(--font-pixel);
+  font-size: 11px;
+  color: #fef3c7;
+  letter-spacing: 1px;
+  pointer-events: none;
+  animation: signSway 3.6s ease-in-out infinite;
+}
+
+.shop-chain {
+  position: absolute;
+  top: -14px;
+  width: 2px;
+  height: 14px;
+  background: repeating-linear-gradient(180deg, #94a3b8 0 3px, #334155 3px 5px);
+}
+
+.shop-chain.l {
+  left: 10px;
+}
+
+.shop-chain.r {
+  right: 10px;
+}
+
+@keyframes signSway {
+  0%, 100% {
+    transform: translateX(-50%) rotate(-1.1deg);
+  }
+  50% {
+    transform: translateX(-50%) rotate(1.1deg);
+  }
+}
+
+.shop-tooltip-card {
+  width: min(232px, 42%);
+  min-height: 108px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+}
+
+.shop-tip-footer {
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.shop-buy-cta {
+  width: 100%;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #15803d;
+  border: 2px solid #86efac;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.shop-buy-cta:disabled {
+  background: #3f2b36;
+  border-color: #7f1d1d;
+  color: #fda4af;
+  opacity: 0.9;
+}
+
+.shop-tip-hint {
+  margin-top: auto;
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+.shop-counter-bar {
+  margin: 0 22px 12px 22px;
+  padding: 6px 10px;
+}
+
+.shop-offer-slot {
+  min-height: 54px;
+  transition: transform 0.08s steps(2), border-color 0.1s;
+}
+
+.shop-offer-slot.selected {
+  border-color: var(--gold-hi);
+  box-shadow: 0 0 0 2px rgba(253, 224, 71, 0.72), inset 0 0 10px rgba(253, 224, 71, 0.25);
+  transform: translateY(-2px);
+}
+
+.shop-offer-slot.cant-afford {
+  border-color: #7f1d1d;
+}
+
+.shop-offer-slot.cant-afford .shop-cost-line {
+  color: #fda4af;
+}
+
+.buc-best-w {
+  margin-top: 2px;
+  font-size: 10px;
+  color: #fde047;
+}

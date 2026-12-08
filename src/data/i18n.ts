@@ -828,7 +828,13 @@ export function getUiStrings(lang: Language) {
       branchSlot: 'สล็อตและคอร์',
       branchAwakening: 'ปลุกพลังและเอสเซนส์',
       achievementsTitle: 'ความสำเร็จ (Achievements)',
-      achievementsProgress: (done: number, total: number) => `ปลดล็อก ${done} / ${total}`
+      achievementsProgress: (done: number, total: number) => `ปลดล็อก ${done} / ${total}`,
+      shopBuyBtn: (cost: number) => `ซื้อ (${cost} เอสเซนส์)`,
+      shopNeedEssence: 'เอสเซนส์ไม่พอ',
+      shopTapHint: 'แตะไอเทมเพื่อดูความสามารถ แตะปุ่มซื้อเพื่อยืนยัน',
+      useItemBtn: 'ใช้งานไอเทม',
+      bestWaveLabel: (w: number) => `สถิติสูงสุด เวฟ ${w}`,
+      endlessScaleTip: 'ตัวคูณความแกร่งศัตรูโหมดไร้ที่สิ้นสุด'
     };
   }
 
@@ -1089,6 +1095,12 @@ export function getUiStrings(lang: Language) {
     branchSlot: 'Slot & Core',
     branchAwakening: 'Awakening & Essence',
     achievementsTitle: 'Achievements',
-    achievementsProgress: (done: number, total: number) => `Unlocked ${done} / ${total}`
+    achievementsProgress: (done: number, total: number) => `Unlocked ${done} / ${total}`,
+    shopBuyBtn: (cost: number) => `BUY (${cost} Essence)`,
+    shopNeedEssence: 'Need More Essence',
+    shopTapHint: 'Tap an item to inspect, then tap BUY to purchase',
+    useItemBtn: 'USE ITEM',
+    bestWaveLabel: (w: number) => `Best Wave ${w}`,
+    endlessScaleTip: 'Endless Mode enemy scaling multiplier'
   };
 }
